@@ -92,7 +92,7 @@ func coreZIP(t *testing.T, mode string) []byte {
 		delete(predicate, "runDetails")
 	}
 	claims := []any{map[string]any{"name": "dist/app-v1.bin", "digest": map[string]string{"sha256": claim.Value}}}
-	if mode == "multiple_subjects" {
+	if mode == "multiple_subjects" || mode == "late_tamper_scan_error" {
 		claims = append(claims, map[string]any{"name": "dist/app-v2.bin", "digest": map[string]string{"sha256": acquire.Hash([]byte("second artifact bytes")).Value}})
 	}
 	provenance, err := json.Marshal(map[string]any{"_type": "https://in-toto.io/Statement/v1", "predicateType": "https://slsa.dev/provenance/v1", "subject": claims, "predicate": predicate})
@@ -100,8 +100,11 @@ func coreZIP(t *testing.T, mode string) []byte {
 		t.Fatal(err)
 	}
 	entries := map[string][]byte{"dist/app-v1.bin": subject}
-	if mode == "multiple_subjects" {
+	if mode == "multiple_subjects" || mode == "late_tamper_scan_error" {
 		entries["dist/app-v2.bin"] = []byte("second artifact bytes")
+	}
+	if mode == "late_tamper_scan_error" {
+		entries["dist/app-v2.bin"] = []byte("second artifact changed after claim")
 	}
 	if mode == "malformed_provenance" {
 		provenance = []byte("not provenance JSON")
@@ -162,7 +165,7 @@ func coreFixture(t *testing.T, mode string) coreInput {
 		selection.Subjects = append(selection.Subjects, "required/*")
 	}
 	scannerMode := mode
-	if mode == "tamper_scan_error" || mode == "runtime_and_scan_error" {
+	if mode == "tamper_scan_error" || mode == "runtime_and_scan_error" || mode == "late_tamper_scan_error" {
 		scannerMode = "scan_error"
 	}
 	reader := zipadapter.Reader{Limits: zipadapter.Limits{Archive: 1 << 20, Entry: 1 << 18, Expanded: 1 << 19, Entries: 32, Ratio: 100}}
@@ -258,6 +261,7 @@ func TestThinCoreStoredEvidenceOutcomes(t *testing.T) {
 		{"invalid_archive", verify.AssessmentError}, {"ambiguous_provenance", verify.Inconclusive},
 		{"missing_subject", verify.Violation}, {"interrupted", verify.Inconclusive}, {"loss", verify.Inconclusive},
 		{"tamper_scan_error", verify.Violation},
+		{"late_tamper_scan_error", verify.Violation},
 		{"runtime_and_scan_error", verify.Violation},
 		{"unobserved_scope", verify.Inconclusive}, {"unobserved_unknown_role", verify.Inconclusive},
 	} {
@@ -291,8 +295,13 @@ func TestThinCoreStoredEvidenceOutcomes(t *testing.T) {
 			if (tc.mode == "malformed_provenance" || tc.mode == "invalid_digest_claim") && len(a.ProvenanceIssues) == 0 {
 				t.Fatal("raw provenance parser issues hidden")
 			}
-			if (tc.mode == "tamper_scan_error" || tc.mode == "runtime_and_scan_error") && !slices.ContainsFunc(a.Problems, func(p verify.Problem) bool { return p.Status == verify.AssessmentError }) {
+			if (tc.mode == "tamper_scan_error" || tc.mode == "runtime_and_scan_error" || tc.mode == "late_tamper_scan_error") && !slices.ContainsFunc(a.Problems, func(p verify.Problem) bool { return p.Status == verify.AssessmentError }) {
 				t.Fatal("valid digest violation erased independent scan error")
+			}
+			if tc.mode == "late_tamper_scan_error" && !slices.ContainsFunc(a.Rules, func(r verify.RuleResult) bool {
+				return r.Type == policy.ArtifactDigest && r.Status == verify.Violation && r.Evaluated == 2 && len(r.Findings) == 1 && r.Findings[0].Subject == "dist/app-v2.bin"
+			}) {
+				t.Fatal("later validated artifact did not independently support the digest finding")
 			}
 			if tc.mode == "loss" && (a.Runtime.LocalDropped == nil || *a.Runtime.LocalDropped != 3 || len(a.Runtime.SourceLoss) != 1 || a.Runtime.SourceLoss[0].Count != 7) {
 				t.Fatal("local and source loss reports were combined or hidden")
@@ -398,6 +407,14 @@ func TestThinCoreArchiveFailureRetainsValidatedPartialSubjects(t *testing.T) {
 	a := assessCore(t, input)
 	if a.Status != verify.AssessmentError {
 		t.Fatalf("failed member read became clean or known absence: %s", a.Status)
+	}
+	b, err := input.static.Get(t.Context(), *input.index.Metadata, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	metadata, err := ingest.DecodeSBOMBundle(b)
+	if err != nil || slices.Contains(metadata.Issues, "PROVENANCE_MISSING") {
+		t.Fatal("known member read failure was mislabeled as absent provenance", err)
 	}
 }
 

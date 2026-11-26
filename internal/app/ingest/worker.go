@@ -256,11 +256,7 @@ func (r *WorkerResult) storeMetadata(ctx context.Context, out acquire.Sink, pars
 		}
 		r.ProvenanceRaw = &ref
 		r.Provenance, r.Issues = parser.Parse(contents.Provenance, ref)
-	} else {
-		issue := "PROVENANCE_MISSING"
-		if r.Selection != nil && len(r.Selection.ProvenanceMatches) > 1 {
-			issue = "PROVENANCE_AMBIGUOUS"
-		}
+	} else if issue := r.unavailableProvenanceIssue(); issue != "" {
 		r.Issues = append(r.Issues, issue)
 	}
 	if contents.SBOMPresent {
@@ -318,11 +314,17 @@ func (r *WorkerResult) scanSubjects(ctx context.Context, out acquire.Sink, scann
 		if err != nil {
 			return err
 		}
+		if r.Failure != nil {
+			continue // Keep later validated bytes; do not resume failed scanning.
+		}
 		sbom, e := scanner.Scan(ctx, s.Bytes, subject.Digest)
 		if e != nil {
 			r.Failure = acquire.Failure(e)
 			// Scanner failure is a producer outcome; channel failures return errors.
-			return nil
+			if r.Selection == nil {
+				return nil // Preserve the legacy v2 processing profile.
+			}
+			continue
 		}
 		ref, e := storeContent(ctx, out, sbom, maxSBOM)
 		if e != nil {
