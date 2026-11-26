@@ -15,6 +15,7 @@ import (
 	"github.com/rabiv-org/rabiv/internal/adapters/worker"
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
 	"github.com/rabiv-org/rabiv/internal/app/ingest"
+	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 	"github.com/rabiv-org/rabiv/internal/platform/jsoninput"
 )
 
@@ -56,6 +57,7 @@ type workerOptions struct {
 	archive                       zipadapter.Reader
 	maxSBOM                       int64
 	subjects                      list
+	selection                     *ingest.Selection
 }
 
 func parseWorker(args []string) (workerOptions, error) {
@@ -79,23 +81,32 @@ func parseWorkerWithProfile(args []string, trustedProfile string) (workerOptions
 	f.Int64Var(&o.maxSBOM, "max-sbom", 8<<20, "per scanner output limit")
 	f.Uint64Var(&o.archive.Limits.Ratio, "max-ratio", 100, "maximum ZIP compression ratio")
 	f.Var(&o.subjects, "subject", "exact selected subject name, repeatable")
+	selectionJSON := f.String("selection-json", "", "bound archive-selection/v1 request; incompatible with exact-selector flags")
 	if f.Parse(args) != nil || f.NArg() != 0 {
 		return o, errors.New("invalid worker arguments")
+	}
+	var err error
+	o.selection, err = parseSelection(f, *selectionJSON)
+	if err != nil {
+		return o, err
 	}
 	o.outputOptions = *output
 	return o, nil
 }
 
-func runWorker(ctx context.Context, args []string, out io.Writer) error {
-	profile := ""
+func parseWorkerInvocation(args []string, in io.Reader) (workerOptions, error) {
 	if len(args) == 3 && args[0] == "--profile" && args[2] == "--request-stdin" {
-		request, err := readWorkerRequest(args[1], os.Stdin)
+		request, err := readWorkerRequest(args[1], in)
 		if err != nil {
-			return err
+			return workerOptions{}, err
 		}
-		profile, args = args[1], request
+		return parseWorkerWithProfile(request, args[1])
 	}
-	o, e := parseWorkerWithProfile(args, profile)
+	return parseWorker(args)
+}
+
+func runWorker(ctx context.Context, args []string, out io.Writer) error {
+	o, e := parseWorkerInvocation(args, os.Stdin)
 	if e != nil {
 		return e
 	}
@@ -135,7 +146,12 @@ func runWorker(ctx context.Context, args []string, out io.Writer) error {
 	if e != nil {
 		return e
 	}
-	ref, e := ingest.Process(ctx, source, sink, o.archive, scanner, provadapter.Parser{}, job, o.id, o.subjects, o.archive.Limits.Archive, o.archive.Limits.Entry, o.maxSBOM)
+	var ref artifact.ObjectReference
+	if o.selection != nil {
+		ref, e = ingest.ProcessSelection(ctx, source, sink, o.archive, scanner, provadapter.Parser{}, job, o.id, *o.selection, o.archive.Limits.Archive, o.archive.Limits.Entry, o.maxSBOM)
+	} else {
+		ref, e = ingest.Process(ctx, source, sink, o.archive, scanner, provadapter.Parser{}, job, o.id, o.subjects, o.archive.Limits.Archive, o.archive.Limits.Entry, o.maxSBOM)
+	}
 	if e != nil {
 		return e
 	}

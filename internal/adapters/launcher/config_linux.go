@@ -2,15 +2,13 @@ package launcher
 
 import (
 	"errors"
-	"net"
-	"net/netip"
 	"os"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"unicode"
 	"unicode/utf8"
 
+	"github.com/rabiv-org/rabiv/internal/adapters/tetragon"
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 	"github.com/rabiv-org/rabiv/internal/app/monitor"
 	"github.com/rabiv-org/rabiv/internal/domain/policy"
@@ -135,26 +133,10 @@ func (d Deployment) Validate() error {
 			}
 		}
 	}
-	if !validTelemetryAddress(d.TetragonAddress) || !validSensors(d.Sensors) {
+	if !tetragon.ValidExportAddress(d.TetragonAddress) || !validSensors(d.Sensors) {
 		return ErrDeployment
 	}
 	return d.validateRoots()
-}
-
-func validTelemetryAddress(address string) bool {
-	if strings.HasPrefix(address, "unix:///") {
-		return safePath(strings.TrimPrefix(address, "unix://"))
-	}
-	host, port, err := net.SplitHostPort(address)
-	if err != nil {
-		return false
-	}
-	n, err := strconv.Atoi(port)
-	if err != nil || n <= 0 || n > 65535 {
-		return false
-	}
-	ip, err := netip.ParseAddr(host)
-	return host == "localhost" || err == nil && ip.IsLoopback()
 }
 
 func validSensors(sensors []correlate.EventKind) bool {

@@ -92,3 +92,17 @@ func TestDiscoveryStatusClassificationAndNoSecretErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestArtifactStatusRetainsUnavailableClassification(t *testing.T) {
+	s := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusForbidden)
+		_, _ = io.WriteString(w, "secret-provider-body")
+	}))
+	defer s.Close()
+	c := clientFor(t, s)
+	_, err := c.Artifacts(context.Background(), identity(s.URL))
+	var api *APIError
+	if !errors.As(err, &api) || api.Status != 403 || !errors.Is(err, ErrUnavailable) || strings.Contains(err.Error(), "secret-provider-body") {
+		t.Fatalf("artifact classification: %v", err)
+	}
+}
