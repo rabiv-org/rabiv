@@ -45,6 +45,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runWorker(ctx, args[1:], out)
 	case "finalize":
 		return runFinalize(ctx, args[1:], out)
+	case "finalize-session":
+		return runFinalizeSession(ctx, args[1:], out)
 	default:
 		return errors.New("unknown Ingestor command")
 	}

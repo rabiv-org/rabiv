@@ -85,7 +85,7 @@ func serve(ctx context.Context, c net.Conn, admin bool, maxOperations, maxInflig
 	select {
 	case <-done:
 		return err
-	case <-time.After(30 * time.Second):
+	case <-time.After(60 * time.Second):
 		return ErrCleanup
 	}
 }

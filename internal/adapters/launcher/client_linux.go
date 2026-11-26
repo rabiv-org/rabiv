@@ -77,6 +77,7 @@ func (c *Client) send(q monitor.Request) error {
 	c.writeMu.Lock()
 	defer c.writeMu.Unlock()
 	if c.conn.SetWriteDeadline(time.Now().Add(5*time.Second)) != nil {
+		_ = c.Close()
 		return monitor.ErrControl
 	}
 	err := writeFrame(c.conn, monitor.MaxRequestBytes, q)
@@ -113,16 +114,19 @@ func (c *Client) wait(ctx context.Context, q monitor.Request, ch <-chan monitor.
 	for {
 		select {
 		case r := <-ch:
-			if r.State == "READY" {
+			if q.Session != "" && r.Session != q.Session {
+				return monitor.Reply{}, monitor.ErrControl
+			}
+			switch r.State {
+			case "READY":
 				if notify != nil {
 					notify(r)
 				}
-				continue
-			}
-			if r.State != "COMPLETED" && r.State != "FAILED" && r.State != "PARTIAL" {
+			case "COMPLETED", "FAILED", "PARTIAL":
+				return r, nil
+			default:
 				return monitor.Reply{}, monitor.ErrControl
 			}
-			return r, nil
 		case <-ctx.Done():
 			if q.Session != "" && q.Operation != monitor.Cancel {
 				_ = c.send(monitor.Request{Version: monitor.ControlVersion, ID: "r" + strings.ToLower(rand.Text()), Operation: monitor.Cancel, Session: q.Session, Target: q.ID})

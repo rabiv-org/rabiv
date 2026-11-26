@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
+	"github.com/rabiv-org/rabiv/internal/app/correlate"
 	"github.com/rabiv-org/rabiv/internal/domain/build"
 	"github.com/rabiv-org/rabiv/internal/platform/jsoninput"
 )
@@ -110,6 +111,10 @@ func (m jobMetadata) project(instance string, p projectMetadata) (acquire.Discov
 	if string(m.Pipeline.ProjectID) != string(p.ID) || m.Pipeline.SHA != "" && m.Pipeline.SHA != m.Commit.ID || j.Validate() != nil {
 		return j, ErrInvalid
 	}
+	var budget correlate.TargetBudget
+	if budget.Add(j.Build) != nil {
+		return j, ErrInvalid
+	}
 	return j, nil
 }
 
@@ -128,11 +133,11 @@ func (c *Client) Jobs(ctx context.Context, projectID string, page int) (acquire.
 		return result, err
 	}
 	var rows []jobMetadata
-	next, err := c.discoveryGet(ctx, "projects/"+projectID+"/jobs?per_page=20&order_by=id&sort=desc&page="+strconv.Itoa(page), &rows)
+	next, err := c.discoveryGet(ctx, "projects/"+projectID+"/jobs?per_page="+strconv.Itoa(acquire.DiscoveryPageSize)+"&order_by=id&sort=desc&page="+strconv.Itoa(page), &rows)
 	if err != nil {
 		return result, err
 	}
-	if rows == nil || len(rows) > 20 || next != 0 && next <= page {
+	if rows == nil || len(rows) > acquire.DiscoveryPageSize || next != 0 && next <= page {
 		return result, ErrInvalid
 	}
 	result = acquire.DiscoveryPage{Jobs: []acquire.DiscoveredJob{}, NextPage: next}

@@ -220,6 +220,29 @@ func TestTargetEnvelopeExactBoundaries(t *testing.T) {
 	}
 }
 
+func TestTargetMetadataRefreshReplacesIncrementally(t *testing.T) {
+	old := target("12")
+	old.Source.Ref = ""
+	var budget TargetBudget
+	if budget.Add(old) != nil {
+		t.Fatal("initial admission")
+	}
+	next := old
+	source := *old.Source
+	next.Source = &source
+	next.Source.Ref = strings.Repeat("r", 100)
+	for range 1000 {
+		if budget.Replace(old, next) != nil || budget.Replace(next, old) != nil {
+			t.Fatal("refresh accumulated an already admitted context")
+		}
+	}
+	original := budget
+	next.Source.Ref = strings.Repeat("x", int(MaxContextBytes))
+	if budget.Replace(old, next) == nil || budget != original {
+		t.Fatal("overflow admitted or consumed budget")
+	}
+}
+
 func TestEnvelopeOutputProofAgainstGoEncoding(t *testing.T) {
 	identity := build.Identity{Provider: build.GitLab, Instance: "http://a", ProjectID: "1", JobID: ""}
 	identity.JobID = strings.Repeat("1", int(MaxIdentityBytes)-len(jsonBytes(t, identity)))

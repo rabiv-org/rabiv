@@ -47,6 +47,11 @@ type Request struct {
 }
 
 func (q Request) Validate() error {
+	for _, id := range []string{q.ID, q.Session, q.Job, q.Target, q.Candidate} {
+		if len(id) > 80 {
+			return ErrRequest
+		}
+	}
 	if q.Version != ControlVersion || artifact.ValidateID(q.ID) != nil {
 		return ErrRequest
 	}
@@ -129,6 +134,7 @@ type Reply struct {
 	ReportChannel  string                    `json:"report_channel,omitempty"`
 	SummaryChannel string                    `json:"summary_channel,omitempty"`
 	ArtifactAccess string                    `json:"artifact_access,omitempty"`
+	RetrySeconds   int                       `json:"retry_after_seconds,omitempty"`
 }
 
 // Control is consumed by the nonroot engine. Execute may run concurrently;

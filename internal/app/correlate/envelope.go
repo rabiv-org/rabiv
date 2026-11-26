@@ -212,6 +212,21 @@ func checkCaptureEnvelope(c Capture, limit int64) error {
 // authenticity, completeness or uniqueness; correlation retains those checks.
 type TargetBudget struct{ used int64 }
 
+// Replace updates one previously admitted context when CI supplies additional
+// metadata. It does not change attribution; rejection leaves the budget intact.
+func (b *TargetBudget) Replace(old, next build.Context) error {
+	n, err := encodedSize(old, MaxContextBytes)
+	if err != nil || n > b.used {
+		return ErrEnvelope
+	}
+	candidate := TargetBudget{used: b.used - n}
+	if err = candidate.Add(next); err != nil {
+		return err
+	}
+	*b = candidate
+	return nil
+}
+
 func (b *TargetBudget) Add(c build.Context) error {
 	// Reject long strings before asking an encoder to buffer them.
 	for _, s := range []string{string(c.Identity.Provider), c.Identity.Instance, c.Identity.ProjectID, c.Identity.JobID} {

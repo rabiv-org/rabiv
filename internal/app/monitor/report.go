@@ -37,21 +37,31 @@ func NewJobReport(hash artifact.Digest, j acquire.DiscoveredJob, a verify.Assess
 	if a.SchemaVersion != "assessment/v1" || artifact.ValidateID(a.SessionID) != nil || artifact.ValidateID(a.WorkflowID) != nil || artifact.ValidateID(a.AssessmentID) != nil || !validStatus(a.Status) {
 		return r, ErrRequest
 	}
+	status, err := operationalStatus(a.Status, codes)
+	if err != nil {
+		return r, err
+	}
+	r.Status = status
+	return r, nil
+}
+
+func operationalStatus(status verify.Status, codes []string) (verify.Status, error) {
 	for _, code := range codes {
 		switch code {
+		case "RUNNER_BINDING_RESOLVED":
 		case "UNRESOLVED_RUNNER", "JOB_NOT_TERMINAL":
-			if r.Status == verify.NoViolationObserved {
-				r.Status = verify.Inconclusive
+			if status == verify.NoViolationObserved {
+				status = verify.Inconclusive
 			}
 		case "FETCH_FAILED", "WORKER_FAILED", "FINALIZER_FAILED", "RUNTIME_FAILED", "RESOURCE_EXHAUSTED", "DISCOVERY_FAILED":
-			if r.Status != verify.Violation {
-				r.Status = verify.AssessmentError
+			if status != verify.Violation {
+				status = verify.AssessmentError
 			}
 		default:
-			return r, ErrRequest
+			return status, ErrRequest
 		}
 	}
-	return r, nil
+	return status, nil
 }
 
 func validStatus(s verify.Status) bool {
