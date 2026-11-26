@@ -19,3 +19,16 @@ func TestCiphertextRequiresPrivateRootRegularSingleLink(t *testing.T) {
 		}
 	}
 }
+
+func TestAuthSuccessRequiresExplicitCompatibleAccessACK(t *testing.T) {
+	for _, access := range []string{"VERIFIED", "UNVERIFIED", "UNAVAILABLE"} {
+		if !validAuthACK(FetchACK{ArtifactAccess: access}) {
+			t.Fatal("valid artifact access result rejected")
+		}
+	}
+	for _, ack := range []FetchACK{{}, {ArtifactAccess: "DENIED"}, {ArtifactAccess: "ALLOW"}, {ArtifactAccess: "VERIFIED", State: "FINALIZED"}} {
+		if validAuthACK(ack) {
+			t.Fatal("empty/contradictory ACK could approve a credential")
+		}
+	}
+}

@@ -42,6 +42,12 @@ filesystem/space/ACLs/ancestors are appropriate, and no active/dirty monitor mar
 or unrelated running RABIV unit exists. File/network sensors remain unverified
 unless actually observed; configure only supported capabilities, no new families.
 
+Check only owner/mode/existence of `/var/lib/systemd/credential.secret`, never its
+contents. If the systemd host key is absent, require explicit authorization for
+`systemd-creds setup` (which may create it) before credential provisioning. Preserve
+that root-private host key; removing a lab token is not permission to delete or
+replace a host-wide encryption key. No TPM/custom-crypto fallback is implicit.
+
 Privileged preparation is manual and collision-checked, not an installer:
 
 - Bundle receiver/extraction directory root:root 0700 from creation, archive hash

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -69,6 +70,9 @@ func (d *Dispatcher) auth(ctx context.Context, q monitor.Request) monitor.Reply 
 	if jsoninput.Decode(b, &ack, true) != nil {
 		return fail("INVALID_ACK")
 	}
+	if runErr == nil && ack.Code == "" && !validAuthACK(ack) {
+		return fail("INVALID_ACK")
+	}
 	r := monitor.Reply{State: "COMPLETED", ArtifactAccess: ack.ArtifactAccess, Code: ack.Code}
 	if runErr != nil || ack.Code != "" {
 		r.State = "FAILED"
@@ -80,6 +84,10 @@ func (d *Dispatcher) auth(ctx context.Context, q monitor.Request) monitor.Reply 
 		return fail("CLEANUP_UNCONFIRMED")
 	}
 	return r
+}
+
+func validAuthACK(ack FetchACK) bool {
+	return ack.Page == nil && ack.Refs == nil && ack.Job == nil && ack.State == "" && slices.Contains([]string{"VERIFIED", "UNVERIFIED", "UNAVAILABLE"}, ack.ArtifactAccess)
 }
 
 func (d *Dispatcher) discover(ctx context.Context, page int) monitor.Reply {

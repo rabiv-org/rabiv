@@ -2,8 +2,38 @@ package launcher
 
 import (
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
+	"github.com/rabiv-org/rabiv/internal/app/monitor"
+	"github.com/rabiv-org/rabiv/internal/domain/policy"
+	"github.com/rabiv-org/rabiv/internal/platform/jsoninput"
+	"os"
 	"testing"
 )
+
+func TestReviewedDeploymentExamplesHaveCompatibleSchemas(t *testing.T) {
+	dBytes, err := os.ReadFile("../../../deploy/examples/deployment.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var d Deployment
+	if jsoninput.Decode(dBytes, &d, true) != nil || d.Validate() != nil {
+		t.Fatal("invalid deployment example")
+	}
+	cBytes, err := os.ReadFile("../../../deploy/examples/config.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := monitor.DecodeConfig(cBytes)
+	if err != nil || c.ReportDirectory != d.ReportRoot || c.Deployment != DefaultDeployment || initialReservation(c) > c.Limits.MaxStoreBytes {
+		t.Fatal("config/deployment examples disagree", err)
+	}
+	p, err := os.ReadFile("../../../deploy/examples/policy.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = policy.Decode(p); err != nil {
+		t.Fatal("invalid example policy", err)
+	}
+}
 
 func deploymentFixture() Deployment {
 	return Deployment{SchemaVersion: 1, ConfigPath: "/etc/rabiv/config.json", SocketPath: "/run/rabiv/launcher.sock", StateRoot: "/var/lib/rabiv/control", SessionRoot: "/var/lib/rabiv/sessions", ReportRoot: "/var/lib/rabiv/reports", CredentialDir: "/var/lib/rabiv/credentials", DecisionRoot: "/var/lib/rabiv/decisions", DockerSocket: "/run/docker.sock", TetragonAddress: "unix:///run/tetragon/tetragon.sock", Sensors: []correlate.EventKind{correlate.ProcessExec, correlate.ProcessExit},
