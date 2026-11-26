@@ -340,7 +340,7 @@ func (index epochIndex) match(prefix string, at time.Time) (*Scope, bool) {
 	return row.latest.scope, false
 }
 
-func linkProcesses(events []AttributedEvent, notes *correlationNotes) {
+func processIndex(events []AttributedEvent) (map[string]int, map[string]bool) {
 	processes := map[string]int{}
 	conflicts := map[string]bool{}
 	for i, a := range events {
@@ -361,6 +361,11 @@ func linkProcesses(events []AttributedEvent, notes *correlationNotes) {
 			processes[a.Event.ExecID] = i
 		}
 	}
+	return processes, conflicts
+}
+
+func linkProcesses(events []AttributedEvent, notes *correlationNotes) {
+	processes, conflicts := processIndex(events)
 	for i := range events {
 		a := &events[i]
 		switch a.Event.Kind {

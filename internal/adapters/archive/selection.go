@@ -115,7 +115,7 @@ func (r Reader) readLocated(inventory map[string]*zip.File, names []string, limi
 	for _, name := range names {
 		data, err := r.readMember(inventory[name])
 		if err != nil || int64(len(data)) > limit {
-			return nil, ErrArchive
+			return objects, ErrArchive
 		}
 		objects = append(objects, ingest.SubjectBytes{Name: name, Bytes: data})
 	}

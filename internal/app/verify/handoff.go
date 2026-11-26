@@ -1,5 +1,5 @@
-// Package verify provides diagnostic-only decision handoff in Phase 2.
-// It does not evaluate evidence, policies, or genuine release authority.
+// Package verify provides observe-only evidence assessments and the compatible
+// Phase 2 diagnostic handoff. Neither path grants release authority.
 package verify
 
 import (

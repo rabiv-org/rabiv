@@ -60,8 +60,8 @@ func validateLocated(objects []LocatedObject, names []string, single *artifact.O
 }
 
 func storeCandidates(ctx context.Context, out acquire.Sink, candidates []SubjectBytes, limit int64) ([]LocatedObject, error) {
-	if len(candidates) < 2 {
-		return nil, nil // The unique object uses the existing raw-reference fields.
+	if len(candidates) == 0 {
+		return nil, nil
 	}
 	objects := make([]LocatedObject, 0, len(candidates))
 	for _, c := range candidates {

@@ -91,6 +91,29 @@ func DecodeSBOMBundle(data []byte) (SBOMBundle, error) {
 	return b, nil // Subject/ref/selection bindings are checked against ArtifactIndex.
 }
 
+// ValidateMetadataBinding is shared with the consumer; it checks only structure
+// and advertised bindings. The consumer must still read/hash/parse every object.
+func ValidateMetadataBinding(b SBOMBundle, i ArtifactIndex) error {
+	if b.Version != "sbom-bundle/v2" {
+		return ErrSelection
+	}
+	r := WorkerResult{Issues: b.Issues, ProvenanceRaw: b.ProvenanceRaw, ExistingSBOM: b.ExistingSBOM, SBOMs: b.SBOMs}
+	if err := r.validateMetadata(); err != nil {
+		return err
+	}
+	subjects := map[string]artifact.Digest{}
+	for _, s := range i.Subjects {
+		subjects[s.Subject.Name] = s.Subject.Digest
+	}
+	if err := r.validateSBOMs(subjects); err != nil {
+		return err
+	}
+	if err := validateLocated(b.ProvenanceCandidates, i.Selection.ProvenanceMatches, b.ProvenanceRaw, i.Failure != nil); err != nil {
+		return err
+	}
+	return validateLocated(b.SBOMCandidates, i.Selection.SBOMMatches, b.ExistingSBOM, i.Failure != nil)
+}
+
 func finishSelection(ctx context.Context, out acquire.Sink, q FinalizeRequest, m v1.ArtifactManifest, index ArtifactIndex) (Finalization, error) {
 	var zero Finalization
 	if err := m.Validate(); err != nil {

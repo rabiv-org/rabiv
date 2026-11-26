@@ -151,7 +151,7 @@ func (r WorkerResult) validateMetadata() error {
 		}
 	}
 	for _, issue := range r.Issues {
-		if !slices.Contains([]string{"PROVENANCE_MISSING", "PROVENANCE_AMBIGUOUS", "PROVENANCE_MALFORMED", "PROVENANCE_UNSUPPORTED", "PROVENANCE_INVALID_SUBJECTS", "PROVENANCE_INVALID_DEPENDENCY_DIGEST", "PROVENANCE_PREDICATE_INCOMPLETE", "PROVENANCE_SUBJECT_MISMATCH", "EXISTING_SBOM_UNVERIFIED"}, issue) {
+		if !provenance.IsProjectionIssue(issue) && !slices.Contains([]string{"PROVENANCE_MISSING", "PROVENANCE_AMBIGUOUS", "PROVENANCE_SUBJECT_MISMATCH", "EXISTING_SBOM_UNVERIFIED"}, issue) {
 			return errors.New("invalid acquisition issue code")
 		}
 	}
@@ -232,7 +232,7 @@ func Process(ctx context.Context, fetch acquire.Source, out acquire.Sink, archiv
 	r := newWorkerResult(jobRef, job, names, contents.Selection)
 	if err != nil {
 		r.Failure = acquire.Failure(err)
-		return writeWorkerResult(ctx, out, id, r)
+		return r.writeInspectionFailure(ctx, out, id, parser, contents, maxEntry, maxSBOM)
 	}
 	if err := r.storeMetadata(ctx, out, parser, contents, maxSBOM); err != nil {
 		return zero, err
@@ -258,7 +258,7 @@ func (r *WorkerResult) storeMetadata(ctx context.Context, out acquire.Sink, pars
 		r.Provenance, r.Issues = parser.Parse(contents.Provenance, ref)
 	} else {
 		issue := "PROVENANCE_MISSING"
-		if len(contents.ProvenanceCandidates) > 1 {
+		if r.Selection != nil && len(r.Selection.ProvenanceMatches) > 1 {
 			issue = "PROVENANCE_AMBIGUOUS"
 		}
 		r.Issues = append(r.Issues, issue)
@@ -272,29 +272,59 @@ func (r *WorkerResult) storeMetadata(ctx context.Context, out acquire.Sink, pars
 		r.Issues = append(r.Issues, "EXISTING_SBOM_UNVERIFIED")
 	}
 	var err error
-	r.ProvenanceCandidates, err = storeCandidates(ctx, out, contents.ProvenanceCandidates, 1<<20)
-	if err != nil {
-		return err
+	if !contents.ProvenancePresent {
+		r.ProvenanceCandidates, err = storeCandidates(ctx, out, contents.ProvenanceCandidates, 1<<20)
+		if err != nil {
+			return err
+		}
 	}
-	r.SBOMCandidates, err = storeCandidates(ctx, out, contents.SBOMCandidates, maxSBOM)
+	if !contents.SBOMPresent {
+		r.SBOMCandidates, err = storeCandidates(ctx, out, contents.SBOMCandidates, maxSBOM)
+	}
 	return err
+}
+
+// Only the selected reader reports independently CRC-checked partial members.
+// Retain them after a later member failure without scanning an invalid archive
+// or converting the producer failure into a successful/complete subject group.
+func (r WorkerResult) writeInspectionFailure(ctx context.Context, out acquire.Sink, id string, parser ProvenanceParser, c Contents, maxEntry, maxSBOM int64) (artifact.ObjectReference, error) {
+	if r.Selection == nil || !r.Selection.InventoryComplete {
+		return writeWorkerResult(ctx, out, id, r)
+	}
+	if err := r.storeMetadata(ctx, out, parser, c, maxSBOM); err != nil {
+		return artifact.ObjectReference{}, err
+	}
+	for _, s := range c.Subjects {
+		if _, err := r.storeSubject(ctx, out, s, maxEntry); err != nil {
+			return artifact.ObjectReference{}, err
+		}
+	}
+	return writeWorkerResult(ctx, out, id, r)
+}
+
+func (r *WorkerResult) storeSubject(ctx context.Context, out acquire.Sink, s SubjectBytes, limit int64) (artifact.Subject, error) {
+	ref, err := storeContent(ctx, out, s.Bytes, limit)
+	if err != nil {
+		return artifact.Subject{}, err
+	}
+	subject := artifact.Subject{Name: s.Name, Digest: ref.Digest}
+	r.Subjects = append(r.Subjects, SubjectObject{Subject: subject, Reference: ref})
+	return subject, nil
 }
 
 func (r *WorkerResult) scanSubjects(ctx context.Context, out acquire.Sink, scanner Scanner, subjects []SubjectBytes, maxEntry, maxSBOM int64) error {
 	for _, s := range subjects {
-		ref, e := storeContent(ctx, out, s.Bytes, maxEntry)
-		if e != nil {
-			return e
+		subject, err := r.storeSubject(ctx, out, s, maxEntry)
+		if err != nil {
+			return err
 		}
-		subject := artifact.Subject{Name: s.Name, Digest: ref.Digest}
-		r.Subjects = append(r.Subjects, SubjectObject{Subject: subject, Reference: ref})
-		sbom, e := scanner.Scan(ctx, s.Bytes, ref.Digest)
+		sbom, e := scanner.Scan(ctx, s.Bytes, subject.Digest)
 		if e != nil {
 			r.Failure = acquire.Failure(e)
 			// Scanner failure is a producer outcome; channel failures return errors.
 			return nil
 		}
-		ref, e = storeContent(ctx, out, sbom, maxSBOM)
+		ref, e := storeContent(ctx, out, sbom, maxSBOM)
 		if e != nil {
 			return e
 		}
