@@ -13,7 +13,9 @@ import (
 	"github.com/rabiv-org/rabiv/internal/app/ingest"
 	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 	"github.com/rabiv-org/rabiv/internal/domain/build"
+	"github.com/rabiv-org/rabiv/internal/domain/evidence"
 	"github.com/rabiv-org/rabiv/internal/domain/policy"
+	"github.com/rabiv-org/rabiv/internal/domain/provenance"
 )
 
 func encodedTestSize(t *testing.T, v any) int {
@@ -82,9 +84,23 @@ func TestAssessmentWorstCaseEncodingFits(t *testing.T) {
 		t.Fatal("invalid worst-case selection")
 	}
 	q := Request{SessionID: id, AssessmentID: id, WorkflowID: id, Build: job, HostID: id, BootID: id, RecordedAt: clock, Selection: &selection, EvidenceRef: &ref, ArtifactRef: &ref, IndexRef: &ref}
+	q.JobWindow = &evidence.ObservationWindow{From: clock, Until: clock}
+	q.Roles = []build.ContainerRole{build.RoleBuild, build.RoleService, build.RoleCacheInit, build.RolePredefined, build.RoleUnknown}
+	q.Sensors = []correlate.EventKind{correlate.ProcessExec, correlate.ProcessExit, correlate.FileWriteIntent, correlate.TCPConnect}
 	a := newAssessment(q, policy.Pinned{}, runtimeFacts{})
 	a.Policy = policy.Reference{ID: id, Version: id, Digest: ref.Digest}
 	a.Status, a.RuntimeStatus, a.StaticStatus = NoViolationObserved, NoViolationObserved, NoViolationObserved
+	a.Origin, a.ProvenanceState = provenance.OriginUnauthenticated, "NOT_APPLICABLE"
+	complete, count := false, uint64(math.MaxUint64)
+	a.ProfileComplete, a.InventoryComplete = &complete, &complete
+	for range 7 {
+		a.ProvenanceIssues = append(a.ProvenanceIssues, strings.Repeat("z", 64))
+	}
+	a.Runtime.Coverage, a.Runtime.Window, a.Runtime.Object = evidence.CoverageClaimedComplete, q.JobWindow, &ref
+	a.Runtime.LocalDropped, a.Runtime.OmittedLoss, a.Runtime.OmittedScopes = &count, count, count
+	for _, code := range []evidence.GapCode{evidence.TruncatedRecord, evidence.UnresolvedScope, evidence.AmbiguousScope, evidence.ScopeMetadataUnavailable, evidence.ObservationInterrupted} {
+		a.Runtime.Gaps = append(a.Runtime.Gaps, evidence.Gap{Code: code})
+	}
 	a.ResolvedSubjects = slices.Clone(selection.Subjects)
 	a.MissingSelectors = slices.Clone(selection.Subjects)
 	for range (64 << 10) / (len(id) + 3) {
@@ -98,7 +114,7 @@ func TestAssessmentWorstCaseEncodingFits(t *testing.T) {
 	}
 	budget := findingBudget{remaining: MaxFindingBytes}
 	for range policy.MaxRules {
-		r := RuleResult{ID: id, Type: policy.ProvenanceComplete, Applicable: true, Status: NoViolationObserved, Omitted: math.MaxUint64, Evaluated: math.MaxUint64, References: []artifact.ObjectReference{ref, ref, ref, ref}}
+		r := RuleResult{ID: id, Type: policy.ArtifactDigest, Applicable: true, Status: NoViolationObserved, Omitted: math.MaxUint64, Evaluated: math.MaxUint64, References: []artifact.ObjectReference{ref, ref, ref, ref}}
 		for range 32 {
 			r.Reasons = append(r.Reasons, strings.Repeat("z", 64))
 		}

@@ -37,9 +37,15 @@ func (f *staticFacts) verifyProvenance(ctx context.Context, source acquire.Sourc
 		f.problem(AssessmentError, "PROVENANCE_READ_OR_PARSER_FAILED", b.ProvenanceRaw)
 		return
 	}
-	f.provenance = checks.Provenance(data, *b.ProvenanceRaw)
+	inspection := checks.Provenance(data, *b.ProvenanceRaw)
+	if !validInspection(inspection, *b.ProvenanceRaw) {
+		f.provState = "ERROR"
+		f.problem(AssessmentError, "PROVENANCE_PROJECTION_INVALID_BINDING", b.ProvenanceRaw)
+		return
+	}
+	f.provenance = inspection
 	f.provState = "AVAILABLE"
-	if !validInspection(f.provenance, *b.ProvenanceRaw) || !f.projectionMatches() {
+	if !f.projectionMatches() {
 		f.provState = "ERROR"
 		f.problem(AssessmentError, "PROVENANCE_PROJECTION_INVALID_BINDING", b.ProvenanceRaw)
 	}

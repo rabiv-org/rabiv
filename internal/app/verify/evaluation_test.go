@@ -254,3 +254,16 @@ func TestAdvertisedProvenanceCannotExistWithoutMatchingRawObject(t *testing.T) {
 		t.Fatal("raw reference equality not enforced")
 	}
 }
+
+func TestInvalidInspectionCannotSupplyReportDetailsOrFindings(t *testing.T) {
+	data := []byte("raw fixture")
+	ref := testReference("raw", data)
+	f := staticFacts{index: &ingest.ArtifactIndex{}, metadata: &ingest.SBOMBundle{ProvenanceRaw: &ref}, manifest: &v1.ArtifactManifest{}}
+	checks := Checks{Provenance: func([]byte, artifact.ObjectReference) provenance.Inspection {
+		return provenance.Inspection{Profile: "unexpected", Issues: []string{"unvalidated external detail"}}
+	}}
+	f.verifyProvenance(t.Context(), assessmentSource{ref.ID: data}, checks, Request{})
+	if f.provState != "ERROR" || len(f.provenance.Issues) != 0 || f.provenance.Claim != nil || len(f.problems) != 1 {
+		t.Fatal("invalid parser result escaped the inspection boundary")
+	}
+}
