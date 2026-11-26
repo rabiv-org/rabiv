@@ -1,0 +1,135 @@
+package launcher
+
+import (
+	"context"
+	"crypto/rand"
+	"net"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/rabiv-org/rabiv/internal/app/monitor"
+)
+
+type Client struct {
+	conn    net.Conn
+	writeMu sync.Mutex
+	mu      sync.Mutex
+	pending map[string]chan monitor.Reply
+	done    chan struct{}
+	once    sync.Once
+}
+
+func Dial(ctx context.Context, path string) (*Client, error) {
+	conn, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		return nil, monitor.ErrControl
+	}
+	c, ok := conn.(*net.UnixConn)
+	if !ok {
+		_ = conn.Close()
+		return nil, monitor.ErrControl
+	}
+	p, err := peer(c)
+	if err != nil || p.Uid != 0 {
+		_ = conn.Close()
+		return nil, ErrUnauthorized
+	}
+	return newClient(conn), nil
+}
+
+func newClient(c net.Conn) *Client {
+	x := &Client{conn: c, pending: map[string]chan monitor.Reply{}, done: make(chan struct{})}
+	go x.read()
+	return x
+}
+
+func (c *Client) Close() error {
+	c.once.Do(func() { _ = c.conn.Close(); close(c.done) })
+	return nil
+}
+
+func (c *Client) read() {
+	defer func() { _ = c.Close() }()
+	for {
+		var r monitor.Reply
+		if readFrame(c.conn, monitor.MaxReplyBytes, &r) != nil || r.Version != monitor.ControlVersion {
+			return
+		}
+		c.mu.Lock()
+		ch := c.pending[r.ID]
+		c.mu.Unlock()
+		if ch == nil {
+			continue
+		}
+		select {
+		case ch <- r:
+		default:
+			return
+		}
+	}
+}
+
+func (c *Client) send(q monitor.Request) error {
+	if q.Validate() != nil {
+		return monitor.ErrRequest
+	}
+	c.writeMu.Lock()
+	defer c.writeMu.Unlock()
+	if c.conn.SetWriteDeadline(time.Now().Add(5*time.Second)) != nil {
+		return monitor.ErrControl
+	}
+	err := writeFrame(c.conn, monitor.MaxRequestBytes, q)
+	if err != nil {
+		_ = c.Close()
+	}
+	return err
+}
+
+func (c *Client) Execute(ctx context.Context, q monitor.Request, notify func(monitor.Reply)) (monitor.Reply, error) {
+	if err := ctx.Err(); err != nil {
+		return monitor.Reply{}, err
+	}
+	if q.ID == "" {
+		q.ID = "r" + strings.ToLower(rand.Text())
+	}
+	q.Version = monitor.ControlVersion
+	ch := make(chan monitor.Reply, 4)
+	c.mu.Lock()
+	if _, exists := c.pending[q.ID]; exists || len(c.pending) >= 32 {
+		c.mu.Unlock()
+		return monitor.Reply{}, monitor.ErrControl
+	}
+	c.pending[q.ID] = ch
+	c.mu.Unlock()
+	defer func() { c.mu.Lock(); delete(c.pending, q.ID); c.mu.Unlock() }()
+	if err := c.send(q); err != nil {
+		return monitor.Reply{}, err
+	}
+	return c.wait(ctx, q, ch, notify)
+}
+
+func (c *Client) wait(ctx context.Context, q monitor.Request, ch <-chan monitor.Reply, notify func(monitor.Reply)) (monitor.Reply, error) {
+	for {
+		select {
+		case r := <-ch:
+			if r.State == "READY" {
+				if notify != nil {
+					notify(r)
+				}
+				continue
+			}
+			if r.State != "COMPLETED" && r.State != "FAILED" && r.State != "PARTIAL" {
+				return monitor.Reply{}, monitor.ErrControl
+			}
+			return r, nil
+		case <-ctx.Done():
+			if q.Session != "" && q.Operation != monitor.Cancel {
+				_ = c.send(monitor.Request{Version: monitor.ControlVersion, ID: "r" + strings.ToLower(rand.Text()), Operation: monitor.Cancel, Session: q.Session, Target: q.ID})
+			}
+			return monitor.Reply{}, ctx.Err()
+		case <-c.done:
+			return monitor.Reply{}, monitor.ErrControl
+		}
+	}
+}
