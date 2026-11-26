@@ -25,6 +25,7 @@ func Assess(ctx context.Context, sources Sources, checks Checks, request Request
 	}
 	runtime := verifyRuntime(ctx, sources.Runtime, q)
 	static := verifyStatic(ctx, sources.Static, checks, q)
+	bindManifestContexts(&runtime, &static, q)
 	a := newAssessment(q, pinned, runtime)
 	a.Problems = append(a.Problems, runtime.problems...)
 	a.Problems = append(a.Problems, static.problems...)
@@ -65,6 +66,19 @@ func Assess(ctx context.Context, sources Sources, checks Checks, request Request
 		return a, errors.New("assessment serialization budget exceeded")
 	}
 	return a, nil
+}
+
+func bindManifestContexts(runtime *runtimeFacts, static *staticFacts, q Request) {
+	// Matching a request with unknown fields does not imply that the two
+	// manifests agree. Neither producer resolves a known contradiction.
+	if runtime.manifestBuild == nil || static.manifest == nil || runtime.manifestBuild.Consistent(static.manifest.Build) {
+		return
+	}
+	const code = "MANIFEST_BUILD_CONTEXT_CONFLICT"
+	runtime.available = false
+	static.base = AssessmentError
+	runtime.problem(AssessmentError, code, q.EvidenceRef)
+	static.problem(AssessmentError, code, q.ArtifactRef)
 }
 
 func newAssessment(q Request, p policy.Pinned, f runtimeFacts) Assessment {

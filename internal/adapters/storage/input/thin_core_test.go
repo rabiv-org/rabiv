@@ -118,6 +118,10 @@ func coreZIP(t *testing.T, mode string) []byte {
 	if mode == "ambiguous_provenance" {
 		entries["meta/provenance-v2.json"] = []byte("another raw claim")
 	}
+	if mode == "bad_ambiguous_sbom_crc" {
+		entries["sbom/a.json"] = []byte("first supplied SBOM")
+		entries["sbom/b.json"] = []byte("second supplied SBOM")
+	}
 	var out bytes.Buffer
 	z := zip.NewWriter(&out)
 	for name, data := range entries {
@@ -133,8 +137,13 @@ func coreZIP(t *testing.T, mode string) []byte {
 		t.Fatal(err)
 	}
 	result := out.Bytes()
-	if mode == "bad_metadata_crc" {
-		i := bytes.Index(result, provenance)
+	switch mode {
+	case "bad_metadata_crc", "bad_ambiguous_sbom_crc":
+		body := provenance
+		if mode == "bad_ambiguous_sbom_crc" {
+			body = entries["sbom/b.json"]
+		}
+		i := bytes.Index(result, body)
 		if i < 0 {
 			t.Fatal("CRC fault did not locate stored metadata bytes")
 		}
@@ -161,6 +170,9 @@ func coreFixture(t *testing.T, mode string) coreInput {
 		t.Fatal(err)
 	}
 	selection := ingest.Selection{Subjects: []string{"dist/app-*.bin"}, Provenance: "meta/provenance-*.json"}
+	if mode == "bad_ambiguous_sbom_crc" {
+		selection.SBOM = "sbom/*.json"
+	}
 	if mode == "missing_subject" {
 		selection.Subjects = append(selection.Subjects, "required/*")
 	}
@@ -445,6 +457,153 @@ func TestThinCoreInternalIndexStrictDecoding(t *testing.T) {
 			a := assessCore(t, input)
 			if a.Status != verify.AssessmentError || !slices.ContainsFunc(a.Problems, func(p verify.Problem) bool { return p.Code == "ARTIFACT_INDEX_INVALID_BINDING" }) {
 				t.Fatalf("invalid internal JSON accepted or failed for unrelated reason: %+v", a.Problems)
+			}
+		})
+	}
+}
+
+func TestThinCoreAmbiguousSBOMPartialCRC(t *testing.T) {
+	c := coreFixture(t, "bad_ambiguous_sbom_crc")
+	m, err := v1.DecodeArtifactManifest(coreBytes(t, c.static, *c.request.ArtifactRef))
+	if err != nil || m.State != v1.Failed || m.Payload != nil || m.Failure == nil || m.Failure.Code != v1.InvalidInput {
+		t.Fatalf("expected a bound FAILED producer manifest, got %+v, %v", m, err)
+	}
+	i := c.index
+	if !i.Manifest.Equal(*c.request.ArtifactRef) || i.Failure == nil || *i.Failure != *m.Failure ||
+		!i.Selection.InventoryComplete || !i.Selection.Request.Equal(*c.request.Selection) ||
+		!slices.Equal(i.Selection.SBOMMatches, []string{"sbom/a.json", "sbom/b.json"}) ||
+		len(i.Subjects) != 1 || i.Subjects[0].Subject.Name != "dist/app-v1.bin" || i.Metadata == nil {
+		t.Fatalf("index lost the request, failure, ambiguity or partial subject: %+v", i)
+	}
+	if got := string(coreBytes(t, c.static, i.Subjects[0].Reference)); got != "original artifact bytes" {
+		t.Fatalf("retained subject bytes = %q", got)
+	}
+	b, err := ingest.DecodeSBOMBundle(coreBytes(t, c.static, *i.Metadata))
+	if err != nil || b.ExistingSBOM != nil || len(b.SBOMs) != 0 || len(b.SBOMCandidates) != 1 || b.SBOMCandidates[0].Name != "sbom/a.json" {
+		t.Fatalf("partial candidates lost, promoted or scanned: %+v, %v", b, err)
+	}
+	if got := string(coreBytes(t, c.static, b.SBOMCandidates[0].Reference)); got != "first supplied SBOM" {
+		t.Fatalf("retained candidate bytes = %q", got)
+	}
+	a := assessCore(t, c)
+	if a.Status != verify.AssessmentError || !slices.ContainsFunc(a.Problems, func(p verify.Problem) bool { return p.Code == "STATIC_PRODUCER_FAILED" }) {
+		t.Fatalf("expected CRC producer error, got %s, %+v", a.Status, a.Problems)
+	}
+}
+
+func coreBytes(t *testing.T, s *Store, ref artifact.ObjectReference) []byte {
+	t.Helper()
+	b, err := s.Get(t.Context(), ref, 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+func changeCoreEvidence(t *testing.T, c *coreInput, change func(*v1.EvidenceManifest)) v1.EvidenceManifest {
+	t.Helper()
+	m, err := v1.DecodeEvidenceManifest(coreBytes(t, c.runtime, *c.request.EvidenceRef))
+	if err != nil {
+		t.Fatal(err)
+	}
+	change(&m)
+	m.ManifestID = "modified-runtime"
+	b, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ref, err := c.runtime.Put(t.Context(), m.ManifestID, bytes.NewReader(b), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.request.EvidenceRef = &ref
+	return m
+}
+
+func TestThinCoreConflictingManifestContexts(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		mode   string
+		change func(runtime, expected *build.Context)
+	}{
+		{"pipeline", "runtime_violation", func(r, q *build.Context) { r.PipelineID, q.PipelineID = "74", "" }},
+		{"source_commit", "tamper", func(r, q *build.Context) { r.Source.CommitSHA, q.Source = strings.Repeat("b", 40), nil }},
+		{"source_ref", "tamper", func(r, q *build.Context) { r.Source.Ref, q.Source.Ref = "different", "" }},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := coreFixture(t, tc.mode)
+			m := changeCoreEvidence(t, &c, func(m *v1.EvidenceManifest) { tc.change(&m.Build, &c.request.Build) })
+			static, err := v1.DecodeArtifactManifest(coreBytes(t, c.static, *c.request.ArtifactRef))
+			if err != nil || m.Validate() != nil || !m.Build.Consistent(c.request.Build) || !static.Build.Consistent(c.request.Build) || m.Build.Consistent(static.Build) {
+				t.Fatal("expected individually valid manifests with a pairwise contradiction", err)
+			}
+			a := assessCore(t, c)
+			if a.Status != verify.AssessmentError || a.RuntimeStatus != verify.AssessmentError || a.StaticStatus != verify.AssessmentError ||
+				slices.ContainsFunc(a.Rules, func(r verify.RuleResult) bool { return len(r.Findings) != 0 || r.Evaluated != 0 }) {
+				t.Fatalf("contradictory inputs supported a finding or evaluation: status=%s problems=%+v", a.Status, a.Problems)
+			}
+			for _, ref := range []*artifact.ObjectReference{c.request.EvidenceRef, c.request.ArtifactRef} {
+				if !slices.ContainsFunc(a.Problems, func(p verify.Problem) bool {
+					return p.Code == "MANIFEST_BUILD_CONTEXT_CONFLICT" && p.Reference != nil && p.Reference.Equal(*ref)
+				}) {
+					t.Fatalf("missing conflict reference for %s: %+v", ref.ID, a.Problems)
+				}
+			}
+		})
+	}
+}
+
+func TestThinCoreMissingContextDoesNotContradictKnownManifestContext(t *testing.T) {
+	c := coreFixture(t, "tamper")
+	c.request.Build.Source = nil
+	changeCoreEvidence(t, &c, func(m *v1.EvidenceManifest) { m.Build.Source = nil })
+	a := assessCore(t, c)
+	if a.Status != verify.Violation || a.RuntimeStatus != verify.Inconclusive || a.StaticStatus != verify.Violation {
+		t.Fatalf("missing context erased an independently admissible finding: %+v", a.Problems)
+	}
+}
+
+func TestThinCoreRuntimeEventTimeAdmissibility(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		change func(*coreInput, *v1.EvidenceManifest)
+		want   verify.Status
+		reason string
+	}{
+		{"outside_observation", func(c *coreInput, m *v1.EvidenceManifest) {
+			m.Payload.ObservationWindow.From = c.request.RecordedAt.Add(6 * time.Second)
+		}, verify.Inconclusive, "EVENT_OUTSIDE_OBSERVATION_WINDOW"},
+		{"before_job", func(c *coreInput, _ *v1.EvidenceManifest) {
+			c.request.JobWindow.From = c.request.RecordedAt.Add(6 * time.Second)
+		}, verify.Inconclusive, "EVENT_OUTSIDE_JOB_WINDOW"},
+		{"after_job", func(c *coreInput, _ *v1.EvidenceManifest) {
+			c.request.JobWindow.Until = c.request.RecordedAt.Add(4 * time.Second)
+		}, verify.Inconclusive, "EVENT_OUTSIDE_JOB_WINDOW"},
+		{"closed_boundaries", func(c *coreInput, m *v1.EvidenceManifest) {
+			at := c.request.RecordedAt.Add(5 * time.Second)
+			m.Payload.ObservationWindow.From, c.request.JobWindow.From, c.request.JobWindow.Until = at, at, at
+		}, verify.Violation, ""},
+		{"unknown_job_window", func(c *coreInput, _ *v1.EvidenceManifest) {
+			c.request.JobWindow = nil
+		}, verify.Violation, "JOB_OR_OBSERVATION_WINDOW_UNKNOWN"},
+		{"unknown_observation_window", func(_ *coreInput, m *v1.EvidenceManifest) {
+			m.Payload.ObservationWindow = nil
+		}, verify.Violation, "JOB_OR_OBSERVATION_WINDOW_UNKNOWN"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			c := coreFixture(t, "runtime_violation")
+			changeCoreEvidence(t, &c, func(m *v1.EvidenceManifest) { tc.change(&c, m) })
+			a := assessCore(t, c)
+			if a.Status != tc.want || (tc.reason != "" && !slices.ContainsFunc(a.Problems, func(p verify.Problem) bool {
+				return p.Code == tc.reason && p.Status == verify.Inconclusive
+			})) {
+				t.Fatalf("got %s, want %s; problems=%+v", a.Status, tc.want, a.Problems)
+			}
+			for _, r := range a.Rules {
+				if (r.Type == policy.ProcessAllow || r.Type == policy.ProcessDeny) &&
+					((len(r.Findings) == 1) != (tc.want == verify.Violation) || (r.Evaluated == 1) != (tc.want == verify.Violation)) {
+					t.Fatalf("unexpected process evaluation: %+v", r)
+				}
 			}
 		})
 	}

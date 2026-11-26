@@ -57,9 +57,10 @@ func TestFindingBudgetUsesActualEncodingAndPreservesOutcome(t *testing.T) {
 
 // This deliberately combines mutually exclusive failure paths. Variable-size
 // arrays use their encoder-checked upstream ceilings; each fixed row maximizes
-// the actual Go representation. Current closed code paths have <32 runtime
-// problem/reason codes, <=4 rule refs and <=4*128+32 static problems. A new code
-// path or field must be included here before expanding the supported envelope.
+// the actual Go representation. The budgets cover up to 40 reason codes per
+// rule, four refs per rule and four per-name problem lists (subject reads,
+// generated SBOMs, provenance candidates and supplied SBOMs), plus 64 fixed
+// problems. New fields and problem/reason codes must fit these budgets.
 func TestAssessmentWorstCaseEncodingFits(t *testing.T) {
 	id := strings.Repeat("z", 128)
 	ref := testReference(id, nil)
@@ -113,13 +114,17 @@ func TestAssessmentWorstCaseEncodingFits(t *testing.T) {
 		a.Problems = append(a.Problems, Problem{Domain: "assessment", Status: NoViolationObserved, Code: strings.Repeat("z", 64), Reference: &ref})
 	}
 	budget := findingBudget{remaining: MaxFindingBytes}
+	findingBytes := 0
 	for range policy.MaxRules {
 		r := RuleResult{ID: id, Type: policy.ArtifactDigest, Applicable: true, Status: NoViolationObserved, Omitted: math.MaxUint64, Evaluated: math.MaxUint64, References: []artifact.ObjectReference{ref, ref, ref, ref}}
-		for range 32 {
+		for range 40 {
 			r.Reasons = append(r.Reasons, strings.Repeat("z", 64))
 		}
 		for range MaxFindingsPerRule {
 			budget.add(&r, Finding{Reference: ref, Value: strings.Repeat("<>&\u2028", 100)})
+		}
+		if len(r.Findings) != 0 {
+			findingBytes += encodedTestSize(t, r.Findings) - 2 - (len(r.Findings) - 1)
 		}
 		a.Rules = append(a.Rules, r)
 	}
@@ -127,14 +132,18 @@ func TestAssessmentWorstCaseEncodingFits(t *testing.T) {
 	// for their remaining slack instead of assuming exact ASCII string lengths.
 	slack := 5*(64<<10) - encodedTestSize(t, job) - encodedTestSize(t, selection) - encodedTestSize(t, a.ResolvedSubjects) - encodedTestSize(t, a.MissingSelectors) - encodedTestSize(t, a.Runtime.ScopeIDs)
 	n := encodedTestSize(t, a)
-	if slack < 0 || n+slack+budget.remaining+policy.MaxRules*MaxFindingsPerRule >= MaxAssessmentBytes {
-		t.Fatalf("assessment bound exceeded: encoded=%d slack=%d budget=%d", n, slack, budget.remaining)
+	// Admissions close on the first over-budget row, so remaining can be zero
+	// before the encoded finding bodies have consumed the full byte allowance.
+	findingSlack := MaxFindingBytes - findingBytes
+	bound := n + slack + findingSlack + policy.MaxRules*MaxFindingsPerRule
+	if slack < 0 || findingSlack < 0 || bound > MaxAssessmentBytes {
+		t.Fatalf("assessment bound exceeded: encoded=%d bound=%d metadata slack=%d finding slack=%d", n, bound, slack, findingSlack)
 	}
 	w := &assessmentCounter{}
 	if err := jsonv2.MarshalWrite(w, a, json.DefaultOptionsV1()); err != nil || w.used != n {
 		t.Fatalf("streamed encoder mismatch: used=%d expected=%d err=%v", w.used, n, err)
 	}
-	t.Logf("conservative assessment bound=%d < %d bytes; observed Go encoding=%d", n+slack+budget.remaining+policy.MaxRules*MaxFindingsPerRule, MaxAssessmentBytes, n)
+	t.Logf("conservative assessment bound=%d <= %d bytes; observed Go encoding=%d", bound, MaxAssessmentBytes, n)
 }
 
 func TestAssessmentCounterBoundary(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"slices"
+	"time"
 
 	v1 "github.com/rabiv-org/rabiv/contracts/v1"
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
@@ -26,13 +27,14 @@ type runtimeObservation struct {
 }
 
 type runtimeFacts struct {
-	summary    RuntimeSummary
-	events     []runtimeObservation
-	problems   []Problem
-	seen       map[string]bool
-	references []artifact.ObjectReference
-	observed   bool
-	available  bool
+	manifestBuild *build.Context
+	summary       RuntimeSummary
+	events        []runtimeObservation
+	problems      []Problem
+	seen          map[string]bool
+	references    []artifact.ObjectReference
+	observed      bool
+	available     bool
 }
 
 func (f *runtimeFacts) problem(status Status, code string, ref *artifact.ObjectReference) {
@@ -78,6 +80,7 @@ func verifyRuntime(ctx context.Context, source acquire.Source, q Request) runtim
 		f.problem(AssessmentError, "EVIDENCE_MANIFEST_INVALID_BINDING", q.EvidenceRef)
 		return f
 	}
+	f.manifestBuild = &m.Build
 	if m.Payload == nil {
 		f.problem(producerStatus(m.Failure), "RUNTIME_PRODUCER_UNAVAILABLE", q.EvidenceRef)
 		return f
@@ -125,7 +128,7 @@ func (f *runtimeFacts) inspect(ctx context.Context, record runtimeRecord, m v1.E
 	}
 	f.inspectBounds(p, q)
 	target := map[string]build.ExecutionScope{}
-	scopeBytes := 0
+	scopeBytes := 2 // Include the JSON array brackets in the summary budget.
 	for _, s := range p.Scopes {
 		target[s.ScopeID] = s
 		if scopeBytes+len(s.ScopeID)+3 <= 64<<10 {
@@ -185,7 +188,7 @@ func (f *runtimeFacts) selectEvents(ctx context.Context, events []correlate.Attr
 		if !target || !slices.Contains(q.Roles, scope.Role) {
 			continue
 		}
-		if !f.usableSource(a) {
+		if !f.usableSource(a) || !f.withinWindows(a.Event.At, q.JobWindow) {
 			continue
 		}
 		f.observed = true
@@ -210,10 +213,25 @@ func (f *runtimeFacts) usableSource(a *correlate.AttributedEvent) bool {
 	if !a.ProcessObserved {
 		f.problem(Inconclusive, "PROCESS_LINKAGE_UNAVAILABLE", f.summary.Object)
 	}
-	if f.summary.Window != nil && (a.Event.At.Before(f.summary.Window.From) || a.Event.At.After(f.summary.Window.Until)) {
+	return true
+}
+
+func (f *runtimeFacts) withinWindows(at time.Time, job *evidence.ObservationWindow) bool {
+	observationMismatch := outsideWindow(at, f.summary.Window)
+	jobMismatch := outsideWindow(at, job)
+	if observationMismatch {
 		f.problem(Inconclusive, "EVENT_OUTSIDE_OBSERVATION_WINDOW", f.summary.Object)
 	}
-	return true
+	if jobMismatch {
+		f.problem(Inconclusive, "EVENT_OUTSIDE_JOB_WINDOW", f.summary.Object)
+	}
+	// A scope match is verified separately. Clock/window disagreement makes
+	// this row unusable for a finding without changing its stored attribution.
+	return !observationMismatch && !jobMismatch
+}
+
+func outsideWindow(at time.Time, w *evidence.ObservationWindow) bool {
+	return w != nil && (at.Before(w.From) || at.After(w.Until))
 }
 
 func (f *runtimeFacts) sourceLoss(index int, e correlate.Event) {

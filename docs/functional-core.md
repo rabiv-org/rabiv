@@ -41,8 +41,10 @@ Each selector is required. All matches are deduplicated and sorted. A valid
 inventory can establish a zero-match selector or metadata locator; an unavailable
 inventory, unconfigured locator or failed member read cannot establish absence.
 Multiple provenance matches are ambiguous: raw candidates are retained, never
-chosen by order. A later CRC failure retains earlier validated partial subject
-bytes under the original producer failure. After a selected-profile scan error,
+chosen by order. An ambiguous supplied SBOM locator likewise retains readable
+candidates as candidates, even if a later member fails CRC validation. Earlier
+validated subject bytes remain available under the original producer failure.
+After a selected-profile scan error,
 later validated subject bytes are still retained; scanning does not resume.
 Channel/integrity failures return errors without fabricating a producer outcome.
 
@@ -73,8 +75,16 @@ unobserved eligible scope or unknown role cannot be hidden by another observed
 scope. Original unassociated containers are unavailable through this channel;
 passing these checks is not independent replay of capture attribution.
 
+An event outside either known observation or expected job window is retained
+in the evidence and reported as a temporal uncertainty. It cannot support a
+finding by itself. An unknown window still permits a finding from a verified
+scope match, while a timestamp outside the actual execution epoch fails the
+derived scope binding.
+
 Static checks re-read transport, subject, metadata, provenance and SBOM bytes.
 The index and actual raw projection must agree with the advertised manifest.
+Known build context must also agree across the bound manifests. A contradiction
+is an assessment error, and the pair cannot supply findings for the job.
 Artifact SHA-256 mismatch against a valid received claim is different from
 corruption of protected referenced bytes. A complete `rabiv-slsa-1.2/v1` profile
 is neither authenticated provenance nor a SLSA level. Unknown extensions remain
