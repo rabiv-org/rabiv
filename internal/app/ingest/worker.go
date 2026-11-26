@@ -56,11 +56,13 @@ type LocatedObject struct {
 // reference fits v1's single SBOMRef without claiming one file scan covers the
 // whole release group. Raw supplied SBOM/provenance bytes remain separately pinned.
 type SBOMBundle struct {
-	Version       string                    `json:"version"`
-	SBOMs         []SBOMObject              `json:"sboms"`
-	ProvenanceRaw *artifact.ObjectReference `json:"provenance_raw,omitempty"`
-	ExistingSBOM  *artifact.ObjectReference `json:"existing_sbom,omitempty"`
-	Issues        []string                  `json:"issues"`
+	Version              string                    `json:"version"`
+	SBOMs                []SBOMObject              `json:"sboms"`
+	ProvenanceRaw        *artifact.ObjectReference `json:"provenance_raw,omitempty"`
+	ExistingSBOM         *artifact.ObjectReference `json:"existing_sbom,omitempty"`
+	Issues               []string                  `json:"issues"`
+	ProvenanceCandidates []LocatedObject           `json:"provenance_candidates,omitempty"`
+	SBOMCandidates       []LocatedObject           `json:"sbom_candidates,omitempty"`
 }
 
 // WorkerResult is an untrusted producer claim. Finalization independently checks

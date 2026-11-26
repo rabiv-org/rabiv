@@ -20,6 +20,7 @@ type FinalizeRequest struct {
 	Subjects                        []string
 	At                              time.Time
 	MaxArchive, MaxEntry, MaxSBOM   int64
+	Selection                       *Selection
 }
 
 // Finalize copies independently hash-checked snapshots into Ingestor's namespace.
@@ -27,6 +28,16 @@ type FinalizeRequest struct {
 // It does not trust a worker's AUTHENTICATED claim or authorize a release. Worker
 // subject-to-archive extraction remains a producer claim until Phase 5 evaluation.
 func Finalize(ctx context.Context, fetch, worker acquire.Source, out acquire.Sink, q FinalizeRequest) (artifact.ObjectReference, error) {
+	if q.Selection != nil {
+		refs, err := FinalizeSelection(ctx, fetch, worker, out, q)
+		return refs.Manifest, err
+	}
+	return finalizeExact(ctx, fetch, worker, out, q)
+}
+
+// finalizeExact retains the Phase 3 exact-name handoff, without claiming a new
+// selection index exists for historical Worker results.
+func finalizeExact(ctx context.Context, fetch, worker acquire.Source, out acquire.Sink, q FinalizeRequest) (artifact.ObjectReference, error) {
 	var zero artifact.ObjectReference
 	selected, err := q.validate()
 	if err != nil {
@@ -95,6 +106,15 @@ func bindWorkerResult(q FinalizeRequest, job acquire.Job, r WorkerResult, select
 	if !r.JobRef.Equal(q.JobRef) || !r.Build.Consistent(job.Build) || r.Build.ValidateComplete() != nil || job.Archive == nil || !r.Archive.Equal(*job.Archive) {
 		return errors.New("worker job/archive binding mismatch")
 	}
+	if q.Selection != nil {
+		if r.Selection == nil || !r.Selection.Request.Equal(*q.Selection) || r.Selection.Digest != q.Selection.Digest() {
+			return errors.New("worker selection/locator binding mismatch")
+		}
+		return nil
+	}
+	if r.Selection != nil {
+		return errors.New("selected worker requires the complete expected selection")
+	}
 	if len(selected) != len(r.RequestedSubjects) {
 		return errors.New("worker subject selection mismatch")
 	}
@@ -142,6 +162,18 @@ func finalizeMetadata(ctx context.Context, worker acquire.Source, out acquire.Si
 			claim := *r.Provenance
 			claim.Reference = ref
 			p.Provenance = &claim
+		}
+	}
+	if r.Selection != nil {
+		index.Version = "sbom-bundle/v2"
+		var err error
+		index.ProvenanceCandidates, err = copyLocated(ctx, worker, out, r.ProvenanceCandidates, 1<<20)
+		if err != nil {
+			return err
+		}
+		index.SBOMCandidates, err = copyLocated(ctx, worker, out, r.SBOMCandidates, q.MaxSBOM)
+		if err != nil {
+			return err
 		}
 	}
 	encoded, err := json.Marshal(index)
