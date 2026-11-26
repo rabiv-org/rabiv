@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "config_path": "/etc/rabiv/config.json",
+  "socket_path": "/run/rabiv/launcher.sock",
+  "state_root": "/var/lib/rabiv-monitor/state",
+  "session_root": "/var/lib/rabiv-monitor/sessions",
+  "report_root": "/var/lib/rabiv-monitor/reports",
+  "credential_directory": "/var/lib/rabiv-monitor/credentials",
+  "decision_root": "/var/lib/rabiv/decisions",
+  "docker_socket": "/run/docker.sock",
+  "tetragon_address": "unix:///run/tetragon/tetragon.sock",
+  "configured_sensors": ["PROCESS_EXEC", "PROCESS_EXIT", "TCP_CONNECT", "FILE_WRITE_INTENT"],
+  "principals": {
+    "controller": {"uid": 43101, "gid": 43101},
+    "fetch": {"uid": 43102, "gid": 43102},
+    "collector": {"uid": 43103, "gid": 43103},
+    "worker": {"uid": 43104, "gid": 43104},
+    "finalizer": {"uid": 43105, "gid": 43105},
+    "verifier": {"uid": 43106, "gid": 43106},
+    "operator": {"uid": 43107, "gid": 43107}
+  },
+  "groups": {
+    "control": 43201,
+    "report": 43202,
+    "fetch_collector": 43203,
+    "fetch_worker": 43204,
+    "fetch_finalizer": 43205,
+    "capture_collector": 43206,
+    "worker_finalizer": 43207,
+    "evidence": 43208,
+    "artifact": 43209
+  },
+  "binaries": {
+    "rabiv": "/usr/local/bin/rabiv",
+    "collector": "/usr/local/libexec/rabiv/rabiv-collector",
+    "ingestor": "/usr/local/libexec/rabiv/rabiv-ingestor",
+    "verifier": "/usr/local/libexec/rabiv/rabiv-verifier",
+    "syft": "/usr/local/bin/syft",
+    "tetra": "/usr/local/bin/tetra"
+  },
+  "worker_limits": {"memory_bytes": 2147483648, "cpu_percent": 100, "tasks": 64, "timeout_seconds": 180},
+  "processing_limits": {"memory_bytes": 4294967296, "cpu_percent": 100, "tasks": 64, "timeout_seconds": 180}
+}

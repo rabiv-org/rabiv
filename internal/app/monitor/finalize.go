@@ -1,0 +1,121 @@
+package monitor
+
+import (
+	"context"
+	"sync"
+	"time"
+)
+
+func (e Engine) finalize(parent context.Context, s *sessionState) {
+	grace := time.Duration(e.Config.Limits.FinalizationSeconds) * time.Second
+	deadline := time.Now().Add(grace)
+	work, cancel := context.WithDeadline(context.WithoutCancel(parent), deadline.Add(-grace/3))
+	defer cancel()
+	if !s.summary.Interrupted {
+		e.postCaptureDiscovery(work, s, grace/4)
+	}
+	s.summary.Jobs = make([]JobSummary, len(s.order))
+	for i, handle := range s.order {
+		j := s.jobs[handle]
+		s.summary.Jobs[i] = JobSummary{Handle: handle, JobID: j.Metadata.Build.Identity.JobID, Binding: j.Binding, State: "INCOMPLETE", Codes: []string{}}
+	}
+	e.parallel(work, len(s.order), func(ctx context.Context, i int) { e.acquireJob(ctx, s, i) })
+	r, err := e.Control.Execute(work, Request{Operation: ProcessCapture, Session: s.summary.SessionID}, nil)
+	if err != nil || r.State != "COMPLETED" {
+		s.summary.Codes = append(s.summary.Codes, "RUNTIME_FAILED")
+	}
+	report, cancelReports := context.WithDeadline(context.WithoutCancel(parent), deadline)
+	defer cancelReports()
+	e.parallel(report, len(s.order), func(ctx context.Context, i int) { e.assessJob(ctx, s, i) })
+	for _, row := range s.summary.Jobs {
+		if row.State == "ASSESSED" {
+			e.emit(Event{Kind: "JOB_FINAL", SessionID: s.summary.SessionID, JobID: row.JobID, Status: row.Status, Reference: row.Report})
+		}
+	}
+}
+
+func (e Engine) postCaptureDiscovery(ctx context.Context, s *sessionState, limit time.Duration) {
+	ctx, cancel := context.WithTimeout(ctx, limit)
+	defer cancel()
+	for ctx.Err() == nil {
+		e.poll(ctx, s)
+		terminal := true
+		for _, j := range s.jobs {
+			if j.Binding == "MATCHED" && !j.Metadata.Terminal() {
+				terminal = false
+				break
+			}
+		}
+		if terminal {
+			return
+		}
+		timer := time.NewTimer(time.Duration(e.Config.PollSeconds) * time.Second)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+		case <-timer.C:
+		}
+	}
+}
+
+func (e Engine) parallel(ctx context.Context, n int, work func(context.Context, int)) {
+	var wg sync.WaitGroup
+	next := make(chan int)
+	for range min(n, e.Config.MaxInflight) {
+		wg.Go(func() {
+			for i := range next {
+				work(ctx, i)
+			}
+		})
+	}
+	for i := range n {
+		select {
+		case next <- i:
+		case <-ctx.Done():
+			close(next)
+			wg.Wait()
+			return
+		}
+	}
+	close(next)
+	wg.Wait()
+}
+
+func (e Engine) acquireJob(ctx context.Context, s *sessionState, i int) {
+	j := s.jobs[s.order[i]]
+	row := &s.summary.Jobs[i]
+	if j.Binding != "MATCHED" {
+		row.Codes = append(row.Codes, "UNRESOLVED_RUNNER")
+		return
+	}
+	if !j.Metadata.Terminal() {
+		row.Codes = append(row.Codes, "JOB_NOT_TERMINAL")
+		return
+	}
+	for _, step := range []struct {
+		op   Operation
+		code string
+	}{{FetchJob, "FETCH_FAILED"}, {ProcessArtifacts, "WORKER_FAILED"}, {Finalize, "FINALIZER_FAILED"}} {
+		r, err := e.Control.Execute(ctx, Request{Operation: step.op, Session: s.summary.SessionID, Job: j.Handle}, nil)
+		if err != nil || r.State != "COMPLETED" {
+			row.Codes = append(row.Codes, step.code)
+		}
+	}
+}
+
+func (e Engine) assessJob(ctx context.Context, s *sessionState, i int) {
+	j := s.jobs[s.order[i]]
+	row := &s.summary.Jobs[i]
+	r, err := e.Control.Execute(ctx, Request{Operation: Assess, Session: s.summary.SessionID, Job: j.Handle}, nil)
+	if err != nil || r.State != "COMPLETED" || r.Reference == nil {
+		row.Codes = append(row.Codes, "ASSESSMENT_FAILED")
+		return
+	}
+	row.Report = r.Reference
+	report, err := e.Reports.Read(ctx, *r.Reference)
+	if err != nil || report.Assessment.SessionID != s.summary.SessionID || report.ConfigDigest != e.ConfigDigest || report.Assessment.Policy.Digest != e.PolicyDigest || report.Job.Build.Identity != j.Metadata.Build.Identity {
+		row.Codes = append(row.Codes, "INVALID_REPORT")
+		return
+	}
+	row.State, row.Status = "ASSESSED", report.Status
+}

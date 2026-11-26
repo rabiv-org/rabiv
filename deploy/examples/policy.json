@@ -1,0 +1,11 @@
+{
+  "schema_version": 1,
+  "id": "observe-example",
+  "version": "1",
+  "rules": [
+    {"id": "process-deny", "type": "process.deny", "parameters": {"executables": ["/usr/bin/nmap"]}},
+    {"id": "artifact-digest", "type": "artifact.require_digest_match", "parameters": {}},
+    {"id": "provenance-present", "type": "provenance.require", "parameters": {}},
+    {"id": "sbom-binding", "type": "sbom.require_valid_binding", "parameters": {}}
+  ]
+}

@@ -5,7 +5,7 @@ the owner-run test report. This is not production release readiness.
 
 ## Context and decision
 
-RABIV remains one Go module with exactly four application binaries. Tetragon is
+At the Phase 2 baseline RABIV used one Go module with four application binaries. Tetragon is
 an independent privileged service. Contracts define data, not transports. Polling
 does not require filesystem transport, but local persisted snapshots give this
 DACN topology a smaller handoff than a socket protocol plus a durable backend.
@@ -33,6 +33,29 @@ store. Neither UID credentials nor socket permissions prove policy execution.
 Filesystem handoff already supplies persisted records without another protocol.
 No hybrid transport is introduced. This decision can be reviewed if a later
 consumer demonstrates a requirement; polling alone is not its justification.
+
+### Approved bounded-monitor amendment
+
+Thin E2E adds a fifth public binary, `rabiv`, and a control-only Unix socket for
+the restricted root helper. The owner approved this exception: a nonroot
+NoNewPrivileges Controller cannot elevate via sudo, while distinct role launches
+and bounded private layouts still require administrator authority. Socket
+activation uses one bounded helper per accepted connection; actual SO_PEERCRED
+UID/primary GID checks precede requests. Root callers may only check credentials.
+Typed fixed operations carry handles/digests, never commands, UIDs, paths, env or
+unit properties. A separate exclusive active marker prevents overlapping sessions
+and refuses unsafe reuse after uncertain cleanup. This is not a generic broker or
+durable workflow service. [Monitor details](../secure-monitor.md).
+
+The seven input channels and protected Verifier -> Publisher filesystem protocol
+are unchanged. The helper alone may exclusively create bounded nonce-named
+session/job layouts below pre-provisioned trusted roots; it does not repair/adopt
+existing directories or create users. Existing Store implementations initialize
+nothing. Two additional input Store namespaces carry observe-only assessments
+(Verifier -> Controller/operator) and summaries (Controller -> operator), without
+changing Store's exact ReaderUID requirement or granting raw-channel access.
+No socket request or assessment is release authority. Historical Phase 2 security
+evidence is not evidence for newly built helper/monitor binaries.
 
 ## Configuration and principals
 

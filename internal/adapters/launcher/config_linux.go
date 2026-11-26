@@ -99,7 +99,7 @@ func (d Deployment) LoadInputs() (monitor.Config, []byte, policy.Pinned, error) 
 		return monitor.Config{}, nil, zero, ErrDeployment
 	}
 	c, err := monitor.DecodeConfig(b)
-	if err != nil || c.ReportDirectory != d.ReportRoot {
+	if err != nil || c.ReportDirectory != d.ReportRoot || c.Deployment != DefaultDeployment {
 		return c, nil, zero, ErrDeployment
 	}
 	p, err := adminfile.Read(c.PolicyPath, 1<<20)
