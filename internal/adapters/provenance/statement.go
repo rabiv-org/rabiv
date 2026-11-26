@@ -25,18 +25,15 @@ func (Parser) Parse(data []byte, ref artifact.ObjectReference) (*domain.Referenc
 			Name   string            `json:"name"`
 			Digest map[string]string `json:"digest"`
 		} `json:"subject"`
-		Predicate struct {
-			Definition struct {
-				Dependencies []struct {
-					Digest map[string]string `json:"digest"`
-				} `json:"resolvedDependencies"`
-			} `json:"buildDefinition"`
-		} `json:"predicate"`
+		Predicate json.RawMessage `json:"predicate"`
 	}
 	if len(data) > 1<<20 || jsoninput.Decode(data, &raw, false) != nil {
 		return nil, []string{"PROVENANCE_MALFORMED"}
 	}
 	if (raw.Type != "https://in-toto.io/Statement/v0.1" && raw.Type != "https://in-toto.io/Statement/v1") || raw.PredicateType != "https://slsa.dev/provenance/v1" {
+		return nil, []string{"PROVENANCE_UNSUPPORTED"}
+	}
+	if len(raw.Subjects) > 1024 {
 		return nil, []string{"PROVENANCE_UNSUPPORTED"}
 	}
 	p := &domain.Reference{Reference: ref, Generator: domain.GitLabRunner, StatementType: raw.Type, PredicateType: raw.PredicateType, Subjects: []artifact.Subject{}, OriginStatus: domain.OriginUnauthenticated}
@@ -46,22 +43,14 @@ func (Parser) Parse(data []byte, ref artifact.ObjectReference) (*domain.Referenc
 	if p.Validate() != nil {
 		return nil, []string{"PROVENANCE_INVALID_SUBJECTS"}
 	}
-	invalidDependency := false
-	for _, d := range raw.Predicate.Definition.Dependencies {
-		for algorithm, value := range d.Digest {
-			if algorithm == "sha256" && (artifact.Digest{Algorithm: algorithm, Value: value}).Validate() != nil {
-				invalidDependency = true
-			}
-		}
-	}
-	if invalidDependency {
-		issues = append(issues, "PROVENANCE_INVALID_DEPENDENCY_DIGEST")
-	}
 	// Keep raw claims available even when the supported projection is incomplete.
 	var predicate map[string]json.RawMessage
 	var envelope map[string]json.RawMessage
 	if json.Unmarshal(data, &envelope) != nil || json.Unmarshal(envelope["predicate"], &predicate) != nil || predicate == nil {
 		return nil, append(issues, "PROVENANCE_PREDICATE_INCOMPLETE")
+	}
+	if !validDependencies(predicate["buildDefinition"], true) {
+		issues = append(issues, "PROVENANCE_INVALID_DEPENDENCY_DIGEST")
 	}
 	return p, issues
 }
