@@ -114,6 +114,13 @@ capability set and trusted writable roots. Controller and processing/Worker
 profiles keep their existing restrictions.
 Never grant Controller unrestricted sudo, polkit, systemd-run or Docker membership.
 
+Fetch and Capture deny `/run/systemd/private`, `/run/systemd/io.systemd.Manager`,
+`/run/dbus` and `/run/user`, while leaving other systemd runtime data visible.
+Masking the entire `/run/systemd` tree prevents Capture namespace setup on the
+supported Ubuntu systemd 255 host. Both roles retain the configured credential
+and decision-root denials; successful namespace setup alone does not prove
+runtime collection or observation coverage.
+
 The socket authenticates actual peer UID/primary GID before any request. DAC is
 additional protection, not the authorization decision. Root is allowed only
 auth_check. Service/foreground use the same engine; foreground must establish the

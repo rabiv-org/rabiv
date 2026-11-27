@@ -107,7 +107,8 @@ func (d Deployment) roleNetworkProperties(i roleInvocation, props []string) ([]s
 		}
 	case monitor.StartCapture:
 		props = append(props, "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX")
-		denied = append(denied, "-/run/systemd", "-/run/dbus", "-/run/user")
+		// Mask control sockets; hiding the runtime tree breaks namespace setup on Ubuntu systemd 255.
+		denied = append(denied, "-/run/systemd/private", "-/run/systemd/io.systemd.Manager", "-/run/dbus", "-/run/user")
 	default:
 		props = append(props, "PrivateNetwork=yes", "RestrictAddressFamilies=AF_UNIX", "IPAddressDeny=any", "TemporaryFileSystem=/run:ro,nosuid,nodev,noexec,mode=0755")
 	}
