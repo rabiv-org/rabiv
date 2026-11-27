@@ -41,6 +41,10 @@ report a compatibility issue. Verify `/usr/bin/systemd-creds`, `systemd-run` and
 filesystem/space/ACLs/ancestors are appropriate, and no active/dirty monitor marker
 or unrelated running RABIV unit exists. File/network sensors remain unverified
 unless actually observed; configure only supported capabilities, no new families.
+Check the resolver-file target as well: Fetch leaves `/run/systemd/resolve` data
+readable for Ubuntu's resolv.conf symlink, while masking systemd management
+sockets and D-Bus. Auth check must demonstrate actual DNS/TLS/API operation in
+the deployed role; a property-string test proves none of those outcomes.
 
 Check only owner/mode/existence of `/var/lib/systemd/credential.secret`, never its
 contents. If the systemd host key is absent, require explicit authorization for

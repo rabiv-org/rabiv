@@ -70,6 +70,34 @@ func TestFixedRolePropertiesPreserveIdentityAndSecretBoundaries(t *testing.T) {
 	}
 }
 
+func TestFetchKeepsResolverDataWithoutExposingSystemdControlSockets(t *testing.T) {
+	d := deploymentFixture()
+	props, err := d.roleProperties(invocationFixture(monitor.FetchJob), 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var denied []string
+	for _, p := range props {
+		if value, ok := strings.CutPrefix(p, "InaccessiblePaths="); ok {
+			denied = strings.Fields(value)
+		}
+	}
+	for _, p := range denied {
+		if strings.TrimPrefix(p, "-") == "/run/systemd" {
+			t.Fatal("Fetch masks resolver data when /etc/resolv.conf uses /run/systemd/resolve")
+		}
+	}
+	for _, control := range []string{"-/run/systemd/private", "-/run/systemd/io.systemd.Manager", "-/run/dbus", "-/run/user"} {
+		found := false
+		for _, p := range denied {
+			found = found || p == control
+		}
+		if !found {
+			t.Fatal("missing systemd control denial", control)
+		}
+	}
+}
+
 func TestOwnedUnitStopRejectsForeignOrChangingInvocation(t *testing.T) {
 	for _, tc := range []struct {
 		name, marker string
