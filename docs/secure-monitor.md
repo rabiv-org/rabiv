@@ -46,6 +46,14 @@ zeroization. Existing loaded credentials survive replacement/removal until that
 role exits. Local removal does not revoke GitLab tokens. Revoke test/rotated tokens
 in GitLab. Candidate/staging residue after crashes is private, not an active ref.
 
+The loaded file must be regular and single-link. The private service-owned form
+remains supported. The root-owned systemd form additionally requires root:root
+directory/file modes 0550/0440 on read-only mounts and exactly the five-entry
+POSIX ACL granting root and the Fetch UID read/search access, with no group/other
+grant. ACLs are read through pinned descriptors with a fixed size bound; unknown
+representations fail closed. These checks do not authenticate the GitLab token
+or protect against a compromised host administrator.
+
 Fetch bootstrap/setup failures return a fixed `FETCH_*` stage code with a nonzero
 exit, without raw exception text or credential values. Such an ACK does not mean
 GitLab rejected the token, and never approves a candidate. An existing child ACK

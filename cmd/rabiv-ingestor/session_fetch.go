@@ -8,7 +8,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/rabiv-org/rabiv/internal/adapters/gitlab"
@@ -82,8 +81,7 @@ func readLoadedCredential(r *os.File) ([]byte, error) {
 	}
 	f := os.NewFile(uintptr(fd), "loaded-credential")
 	defer func() { _ = f.Close() }()
-	i, err := f.Stat()
-	if err != nil || !i.Mode().IsRegular() || i.Mode().Perm()&0077 != 0 || int(i.Sys().(*syscall.Stat_t).Uid) != os.Geteuid() {
+	if !safeLoadedCredential(r, f) {
 		return nil, errors.New("unsafe loaded credential")
 	}
 	b, err := acquire.ReadLimit(f, 4096)
