@@ -92,7 +92,9 @@ func NewDispatcher(d Deployment) (*Dispatcher, error) {
 }
 
 func (d *Dispatcher) Lifetime() time.Duration {
-	return time.Duration(d.config.Capture.DurationSeconds+d.config.Limits.FinalizationSeconds+90) * time.Second
+	// Capture timeout (+75), terminal-ACK drain (+60), finalization drain (+60),
+	// finish (+60) and summary (+15), with bounded socket-write slack.
+	return time.Duration(d.config.Capture.DurationSeconds+d.config.Limits.FinalizationSeconds+300) * time.Second
 }
 
 func (d *Dispatcher) ControlLimits() (int, int) {

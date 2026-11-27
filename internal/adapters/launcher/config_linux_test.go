@@ -6,7 +6,9 @@ import (
 	"github.com/rabiv-org/rabiv/internal/domain/policy"
 	"github.com/rabiv-org/rabiv/internal/platform/jsoninput"
 	"os"
+	"strings"
 	"testing"
+	"time"
 )
 
 func TestReviewedDeploymentExamplesHaveCompatibleSchemas(t *testing.T) {
@@ -32,6 +34,22 @@ func TestReviewedDeploymentExamplesHaveCompatibleSchemas(t *testing.T) {
 	}
 	if _, err = policy.Decode(p); err != nil {
 		t.Fatal("invalid example policy", err)
+	}
+}
+
+func TestExampleUnitLifetimesCoverMaximumSessionAndCleanup(t *testing.T) {
+	d := Dispatcher{config: monitor.Config{Capture: monitor.CaptureConfig{DurationSeconds: 3600}, Limits: monitor.Limits{FinalizationSeconds: 3600}}}
+	if d.Lifetime() != 7500*time.Second {
+		t.Fatal("unexpected total bound")
+	}
+	for _, name := range []string{"rabiv-launcher@.service", "rabiv-monitor.service"} {
+		b, err := os.ReadFile("../../../deploy/systemd/" + name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !strings.Contains(string(b), "RuntimeMaxSec=7600\n") {
+			t.Fatal("unit could terminate supported cleanup early")
+		}
 	}
 }
 

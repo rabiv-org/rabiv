@@ -3,6 +3,7 @@ package launcher
 import (
 	"context"
 	"crypto/rand"
+	"errors"
 	"net"
 	"strings"
 	"sync"
@@ -107,7 +108,28 @@ func (c *Client) Execute(ctx context.Context, q monitor.Request, notify func(mon
 	if err := c.send(q); err != nil {
 		return monitor.Reply{}, err
 	}
-	return c.wait(ctx, q, ch, notify)
+	r, err := c.wait(ctx, q, ch, notify)
+	if err != nil && ctx.Err() != nil && q.Session != "" && q.Operation != monitor.Cancel && q.Operation != monitor.FinishSession {
+		return c.cancelAndWait(q, ch, ctx.Err())
+	}
+	return r, err
+}
+
+// A cancel ACK means only that cancellation was requested. Keep this request
+// registered until its terminal ACK so the next stage cannot race role cleanup
+// or lose a committed partial reference. Unknown cleanup closes the connection.
+func (c *Client) cancelAndWait(q monitor.Request, ch <-chan monitor.Reply, cause error) (monitor.Reply, error) {
+	if err := c.send(monitor.Request{Version: monitor.ControlVersion, ID: "r" + strings.ToLower(rand.Text()), Operation: monitor.Cancel, Session: q.Session, Target: q.ID}); err != nil {
+		return monitor.Reply{}, errors.Join(cause, err)
+	}
+	cleanup, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	r, err := c.wait(cleanup, q, ch, nil)
+	if err != nil {
+		_ = c.Close()
+		return r, errors.Join(cause, ErrCleanup, err)
+	}
+	return r, cause
 }
 
 func (c *Client) wait(ctx context.Context, q monitor.Request, ch <-chan monitor.Reply, notify func(monitor.Reply)) (monitor.Reply, error) {
@@ -128,9 +150,6 @@ func (c *Client) wait(ctx context.Context, q monitor.Request, ch <-chan monitor.
 				return monitor.Reply{}, monitor.ErrControl
 			}
 		case <-ctx.Done():
-			if q.Session != "" && q.Operation != monitor.Cancel {
-				_ = c.send(monitor.Request{Version: monitor.ControlVersion, ID: "r" + strings.ToLower(rand.Text()), Operation: monitor.Cancel, Session: q.Session, Target: q.ID})
-			}
 			return monitor.Reply{}, ctx.Err()
 		case <-c.done:
 			return monitor.Reply{}, monitor.ErrControl

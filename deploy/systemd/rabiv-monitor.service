@@ -33,8 +33,8 @@ MemoryMax=256M
 MemorySwapMax=0
 CPUQuota=100%
 TasksMax=32
-RuntimeMaxSec=7400
-TimeoutStopSec=3700
+RuntimeMaxSec=7600
+TimeoutStopSec=3900
 KillMode=mixed
 Restart=no
 

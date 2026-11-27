@@ -90,6 +90,7 @@ func (e Engine) Run(ctx context.Context) (Summary, artifact.ObjectReference, err
 		return s.summary, zero, err
 	}
 	e.captureAndDiscover(ctx, &s)
+	s.summary.Interrupted = s.summary.Interrupted || ctx.Err() != nil
 	e.finalize(ctx, &s)
 	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
 	finished, finishErr := e.Control.Execute(cleanup, Request{Operation: FinishSession, Session: opened.Session}, nil)
@@ -97,6 +98,7 @@ func (e Engine) Run(ctx context.Context) (Summary, artifact.ObjectReference, err
 	if finishErr != nil || finished.State != "COMPLETED" {
 		s.summary.Codes = append(s.summary.Codes, "CLEANUP_UNCONFIRMED")
 	}
+	s.summary.Interrupted = s.summary.Interrupted || ctx.Err() != nil
 	s.summary.FinishedAt = time.Now().UTC()
 	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
 	ref, err := e.Reports.PutSummary(persist, s.summary)

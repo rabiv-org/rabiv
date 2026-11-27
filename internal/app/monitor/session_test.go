@@ -119,6 +119,61 @@ func TestEngineCaptureBeforeDiscoveryAndUsesRealReportStatus(t *testing.T) {
 	}
 }
 
+type slowStaticControl struct {
+	Control
+	runtimeProcessed bool
+}
+
+func (c *slowStaticControl) Execute(ctx context.Context, q Request, notify func(Reply)) (Reply, error) {
+	if q.Operation == ProcessCapture {
+		if ctx.Err() != nil {
+			return Reply{}, ctx.Err()
+		}
+		c.runtimeProcessed = true
+	}
+	if q.Operation == ProcessArtifacts {
+		<-ctx.Done()
+		return Reply{}, ctx.Err()
+	}
+	return c.Control.Execute(ctx, q, notify)
+}
+
+func TestSlowWorkerCannotStarveIndependentRuntimeProcessing(t *testing.T) {
+	e, c, _ := engineFixture(t)
+	control := &slowStaticControl{Control: c}
+	e.Control = control
+	s, _, err := e.Run(context.Background())
+	if !control.runtimeProcessed {
+		t.Fatal("slow static worker consumed runtime processing deadline")
+	}
+	if !errors.Is(err, ErrSession) || len(s.Jobs) != 1 || len(s.Jobs[0].Codes) == 0 {
+		t.Fatal("lost partial-session failure", err)
+	}
+}
+
+type cancelStaticControl struct {
+	Control
+	cancel context.CancelFunc
+}
+
+func (c cancelStaticControl) Execute(ctx context.Context, q Request, notify func(Reply)) (Reply, error) {
+	if q.Operation == ProcessArtifacts {
+		c.cancel()
+	}
+	return c.Control.Execute(ctx, q, notify)
+}
+
+func TestSignalDuringFinalizationStillMarksPartialSession(t *testing.T) {
+	e, c, _ := engineFixture(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	e.Control = cancelStaticControl{Control: c, cancel: cancel}
+	s, ref, err := e.Run(ctx)
+	if !errors.Is(err, ErrSession) || !s.Interrupted || ref.ID != "summary" || s.Jobs[0].State != "ASSESSED" {
+		t.Fatalf("ignored finalization signal: interrupted=%v err=%v", s.Interrupted, err)
+	}
+}
+
 func TestEngineCancellationRetainsCaptureACKAndFinalReports(t *testing.T) {
 	e, c, _ := engineFixture(t)
 	c.cancelMode = true

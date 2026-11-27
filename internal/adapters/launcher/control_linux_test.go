@@ -8,10 +8,13 @@ import (
 	"net"
 	"reflect"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
+	"github.com/rabiv-org/rabiv/internal/app/acquire"
 	"github.com/rabiv-org/rabiv/internal/app/monitor"
+	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 	"golang.org/x/sys/unix"
 )
 
@@ -115,6 +118,85 @@ func TestLongRunningOperationDoesNotBlockCancellation(t *testing.T) {
 	if err := <-serverDone; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestCanceledRequestWaitsForTerminalACKBeforeReusingJob(t *testing.T) {
+	ctx, stop := context.WithTimeout(context.Background(), 3*time.Second)
+	defer stop()
+	a, b := net.Pipe()
+	defer func() { _ = a.Close(); _ = b.Close() }()
+	started, cleaning, release := make(chan struct{}), make(chan struct{}), make(chan struct{})
+	var releaseOnce sync.Once
+	defer releaseOnce.Do(func() { close(release) })
+	e := execution(func(op context.Context, q monitor.Request, _ func(monitor.Reply)) monitor.Reply {
+		close(started)
+		<-op.Done()
+		close(cleaning)
+		select {
+		case <-release:
+		case <-ctx.Done():
+		}
+		return monitor.Reply{Session: q.Session, State: "PARTIAL", Reference: &artifact.ObjectReference{ID: "partial", Digest: acquire.Hash(nil)}}
+	})
+	serverDone := make(chan error, 1)
+	go func() { serverDone <- serve(ctx, a, false, 10, 1, e) }()
+	c := newClient(b)
+	defer func() { _ = c.Close() }()
+	op, cancel := context.WithCancel(ctx)
+	defer cancel()
+	type outcome struct {
+		r   monitor.Reply
+		err error
+	}
+	done := make(chan outcome, 1)
+	go func() {
+		r, err := c.Execute(op, monitor.Request{Operation: monitor.ProcessArtifacts, Session: "session", Job: "job"}, nil)
+		done <- outcome{r, err}
+	}()
+	<-started
+	cancel()
+	<-cleaning
+	select {
+	case <-done:
+		t.Fatal("request returned before its role released job ownership")
+	case <-time.After(20 * time.Millisecond):
+	}
+	releaseOnce.Do(func() { close(release) })
+	result := <-done
+	if !errors.Is(result.err, context.Canceled) || result.r.Reference == nil || result.r.Reference.ID != "partial" {
+		t.Fatalf("lost terminal ACK/cancellation: %+v %v", result.r, result.err)
+	}
+	_ = c.Close()
+	if err := <-serverDone; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestCancellationDoesNotTreatConnectionLossAsCompletedCleanup(t *testing.T) {
+	a, b := net.Pipe()
+	defer func() { _ = a.Close(); _ = b.Close() }()
+	c := newClient(b)
+	defer func() { _ = c.Close() }()
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	peerDone := make(chan struct{})
+	go func() {
+		defer close(peerDone)
+		var q monitor.Request
+		if readFrame(a, monitor.MaxRequestBytes, &q) != nil {
+			return
+		}
+		cancel()
+		if readFrame(a, monitor.MaxRequestBytes, &q) != nil {
+			return
+		}
+		_ = a.Close() // No terminal operation ACK was received.
+	}()
+	r, err := c.Execute(ctx, monitor.Request{Operation: monitor.FetchJob, Session: "s", Job: "j"}, nil)
+	if err == nil || r.State == "COMPLETED" || r.Reference != nil {
+		t.Fatalf("lost connection became cleanup proof: %+v %v", r, err)
+	}
+	<-peerDone
 }
 
 func TestAdminConnectionCannotStartSessionOrSubmitCandidateOnController(t *testing.T) {

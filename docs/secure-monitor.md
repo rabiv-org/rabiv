@@ -110,8 +110,11 @@ retained unresolved and can resolve from later actual metadata. Foreign runner
 claims are excluded, not treated as verified attribution. No timestamp is inferred.
 429/5xx retry hints are bounded to 60 seconds; every incomplete poll remains visible.
 
-After capture, bounded grace refreshes jobs for terminal metadata, then fetches,
-serializes isolated Worker operations, finalizes and correlates the one capture.
+After capture, bounded grace refreshes jobs for terminal metadata, then fetches
+metadata/archives and correlates the shared capture before isolated Worker
+processing/finalization. A slow static scan cannot consume the runtime processing
+deadline first. Finalization retains its bounded grace after SIGTERM, but the
+session still records interruption and exits nonzero.
 Final reports use exact committed per-job refs and the unchanged verification core.
 Runtime-only jobs do not download artifacts. Unknown/nonterminal jobs still receive
 an assessment attempt with missing refs/explicit codes. No missing producer evidence
@@ -124,13 +127,19 @@ units have NNP, empty caps, per-role groups, bounded resources and protected pat
 Only Fetch gets credential/network acquisition; Worker remains the existing sandbox.
 Actual enforcement remains a target-test requirement.
 
-Cancellation is handled while operations run. Controller requests owned Capture
+Cancellation is handled while operations run. A cancel ACK confirms only the
+request, not quiescence: the client retains each canceled request for up to 60
+seconds to receive its terminal ACK before starting the next stage. It preserves
+partial refs and returns the original cancellation error. Missing terminal ACK
+closes the connection and reports unconfirmed cleanup. Controller requests owned Capture
 stop without abandoning its stdout ACK; helper rechecks nonce + InvocationID before
 stopping. Partial accepted observations/refs survive where committable. Finalization
 uses its bounded grace even after user cancellation, then writes a summary. Role
 stop has at most 40 seconds plus bounded client wait; connection shutdown waits
-60 seconds. Unit RuntimeMaxSec is an independent fallback, not cleanup proof.
-The monitor service's stop timeout covers the maximum finalization/cleanup bound.
+60 seconds. Helper lifetime includes capture + configured finalization + 300
+seconds for bounded timeout/drain/finish/report tails. Example units permit 7600
+seconds overall and 3900 seconds for Controller stop, covering supported maxima;
+these are fallbacks, not promises of successful cleanup or faster deadlines.
 
 An exclusive active marker plus flock prevents overlap. Unproven cleanup or helper
 death leaves the marker and refuses reuse. Root-private unit receipts identify

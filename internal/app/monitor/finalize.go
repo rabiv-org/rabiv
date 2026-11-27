@@ -19,11 +19,14 @@ func (e Engine) finalize(parent context.Context, s *sessionState) {
 		j := s.jobs[handle]
 		s.summary.Jobs[i] = JobSummary{Handle: handle, JobID: j.Metadata.Build.Identity.JobID, Binding: j.Binding, State: "INCOMPLETE", Codes: []string{}}
 	}
-	e.parallel(work, len(s.order), func(ctx context.Context, i int) { e.acquireJob(ctx, s, i) })
+	e.parallel(work, len(s.order), func(ctx context.Context, i int) { e.fetchJob(ctx, s, i) })
 	r, err := e.Control.Execute(work, Request{Operation: ProcessCapture, Session: s.summary.SessionID}, nil)
 	if err != nil || r.State != "COMPLETED" {
 		s.summary.Codes = append(s.summary.Codes, "RUNTIME_FAILED")
 	}
+	// Static scanning cannot consume the deadline before independent runtime
+	// processing. Both domains still feed the same final core assessment.
+	e.parallel(work, len(s.order), func(ctx context.Context, i int) { e.processJob(ctx, s, i) })
 	report, cancelReports := context.WithDeadline(context.WithoutCancel(parent), deadline)
 	defer cancelReports()
 	e.parallel(report, len(s.order), func(ctx context.Context, i int) { e.assessJob(ctx, s, i) })
@@ -81,7 +84,7 @@ func (e Engine) parallel(ctx context.Context, n int, work func(context.Context, 
 	wg.Wait()
 }
 
-func (e Engine) acquireJob(ctx context.Context, s *sessionState, i int) {
+func (e Engine) fetchJob(ctx context.Context, s *sessionState, i int) {
 	j := s.jobs[s.order[i]]
 	row := &s.summary.Jobs[i]
 	if j.Binding != "MATCHED" {
@@ -92,10 +95,22 @@ func (e Engine) acquireJob(ctx context.Context, s *sessionState, i int) {
 		row.Codes = append(row.Codes, "JOB_NOT_TERMINAL")
 		return
 	}
+	r, err := e.Control.Execute(ctx, Request{Operation: FetchJob, Session: s.summary.SessionID, Job: j.Handle}, nil)
+	if err != nil || r.State != "COMPLETED" {
+		row.Codes = append(row.Codes, "FETCH_FAILED")
+	}
+}
+
+func (e Engine) processJob(ctx context.Context, s *sessionState, i int) {
+	j := s.jobs[s.order[i]]
+	if j.Binding != "MATCHED" || !j.Metadata.Terminal() {
+		return
+	}
+	row := &s.summary.Jobs[i]
 	for _, step := range []struct {
 		op   Operation
 		code string
-	}{{FetchJob, "FETCH_FAILED"}, {ProcessArtifacts, "WORKER_FAILED"}, {Finalize, "FINALIZER_FAILED"}} {
+	}{{ProcessArtifacts, "WORKER_FAILED"}, {Finalize, "FINALIZER_FAILED"}} {
 		r, err := e.Control.Execute(ctx, Request{Operation: step.op, Session: s.summary.SessionID, Job: j.Handle}, nil)
 		if err != nil || r.State != "COMPLETED" {
 			row.Codes = append(row.Codes, step.code)

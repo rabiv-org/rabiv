@@ -110,8 +110,8 @@ func TestVMControlProbeChild(t *testing.T) {
 	}
 	r, err := c.Execute(ctx, monitor.Request{Operation: monitor.OpenSession, ConfigDigest: acquire.Hash(raw), PolicyDigest: policy.Reference().Digest}, nil)
 	if mode == "wrong-uid" || mode == "wrong-gid" {
-		if err == nil {
-			t.Fatalf("unauthorized principal received reply %+v", r)
+		if err == nil || ctx.Err() != nil || errors.Is(err, monitor.ErrRequest) {
+			t.Fatalf("peer rejection not demonstrated: reply=%+v error=%v deadline=%v", r, err, ctx.Err())
 		}
 		return
 	}

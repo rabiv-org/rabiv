@@ -73,7 +73,7 @@ Privileged preparation is manual and collision-checked, not an installer:
 
 | ID | Expected evidence | Command/action after approval |
 | --- | --- | --- |
-| V01 | Correct actual Controller IDs/groups/NNP/caps can OPEN/FINISH; lock released; empty layout IDs recorded | `RABIV_GOAL02_VM=approved-dedicated-lab ./thin-vm.test -test.run '^TestVMRestrictedControl$' -test.v -test.timeout 2m` in the private reviewed root directory |
+| V01 | Correct actual Controller IDs/groups/NNP/caps can OPEN/FINISH; lock released; empty layout IDs recorded | `RABIV_GOAL02_VM=approved-dedicated-lab /usr/local/libexec/rabiv/thin-vm.test -test.run '^TestVMRestrictedControl$' -test.v -test.timeout 2m` (test binary installed root:root 0555 with trusted searchable ancestors so the child principals can execute it; reports remain in private evidence root) |
 | V02 | Wrong UID and wrong primary GID with deliberately granted socket group connect at DAC, but receive no authorized reply; allowed positive probes pass before/after | Same suite; require each named child PASS, not suite exit alone |
 | V03 | Raw generic-exec/unknown-field request is closed by actual helper, not only rejected by client; timeout is FAIL | Same suite, `invalid-protocol` |
 | V04 | Controller receives EACCES for existing credential and raw committed directories; raw Store exact ReaderUID rejects Controller; assessment Store opens with genuine identity | Same suite; root existence/metadata preflight plus `assertControllerDenials` |
