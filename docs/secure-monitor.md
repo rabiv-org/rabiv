@@ -88,8 +88,14 @@ ancestors. Ensure decision root exists without changing any existing decision
 store. Install binaries root-owned, non-user-writable at reviewed absolute paths.
 Copy/adapt the three `deploy/systemd/` examples manually; match paths/groups with
 deployment JSON and audit using `systemd-analyze verify` on the target version.
-Helper needs only CHOWN/DAC_OVERRIDE/FOWNER for exclusive new layouts and uses
-PID 1 for role launches; it stays in the host netns for existing Worker preflight.
+Helper uses CHOWN/DAC_OVERRIDE/FOWNER/FSETID for exclusive new layouts and PID 1
+for role launches; it stays in the host netns for existing Worker preflight.
+Only this helper disables `RestrictSUIDSGID`: channel directories require SGID
+for their distinct reader groups, and FSETID preserves that bit. The helper
+verifies each new directory's actual UID, GID and exact mode through its pinned
+descriptor before accepting the layout. It retains NoNewPrivileges, its bounded
+capability set and trusted writable roots. Controller and processing/Worker
+profiles keep their existing restrictions.
 Never grant Controller unrestricted sudo, polkit, systemd-run or Docker membership.
 
 The socket authenticates actual peer UID/primary GID before any request. DAC is

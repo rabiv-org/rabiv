@@ -12,7 +12,7 @@ StandardError=journal
 Environment=LANG=C.UTF-8 PATH=/usr/bin:/bin
 UMask=0077
 NoNewPrivileges=yes
-CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_FOWNER CAP_FSETID
 AmbientCapabilities=
 ProtectSystem=strict
 ProtectHome=yes
@@ -24,7 +24,8 @@ ProtectKernelLogs=yes
 ProtectControlGroups=yes
 RestrictNamespaces=yes
 RestrictRealtime=yes
-RestrictSUIDSGID=yes
+# Exclusive channel directories require SGID for their assigned reader group.
+RestrictSUIDSGID=no
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 # Must match root-controlled deployment paths. Keep the host network namespace:

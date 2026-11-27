@@ -51,11 +51,21 @@ func createDirectory(parent *os.File, name string, p Principal, mode uint32) (*o
 		_ = f.Close()
 		return nil, ErrDeployment
 	}
-	if f.Chown(p.UID, p.GID) != nil || unix.Fchmod(fd, mode) != nil || f.Sync() != nil {
+	if f.Chown(p.UID, p.GID) != nil || unix.Fchmod(fd, mode) != nil || verifyDirectory(f, p, mode) != nil || f.Sync() != nil {
 		_ = f.Close()
 		return nil, ErrDeployment
 	}
 	return f, nil
+}
+
+// chmod can silently clear SGID without CAP_FSETID for a different group.
+// Check the pinned descriptor before accepting the protected channel layout.
+func verifyDirectory(f *os.File, p Principal, mode uint32) error {
+	var s unix.Stat_t
+	if unix.Fstat(int(f.Fd()), &s) != nil || s.Mode&unix.S_IFMT != unix.S_IFDIR || s.Uid != uint32(p.UID) || s.Gid != uint32(p.GID) || s.Mode&07777 != mode {
+		return ErrDeployment
+	}
+	return nil
 }
 
 func childName(name string) bool {

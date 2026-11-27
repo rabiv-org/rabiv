@@ -43,7 +43,7 @@ func TestFixedRolePropertiesPreserveIdentityAndSecretBoundaries(t *testing.T) {
 			}
 			p[key] = value
 		}
-		if p["NoNewPrivileges"] != "yes" || p["CapabilityBoundingSet"] != "" || !strings.Contains(p["InaccessiblePaths"], d.CredentialDir) || !strings.Contains(p["InaccessiblePaths"], d.DecisionRoot) {
+		if p["NoNewPrivileges"] != "yes" || p["CapabilityBoundingSet"] != "" || p["RestrictSUIDSGID"] != "yes" || !strings.Contains(p["InaccessiblePaths"], d.CredentialDir) || !strings.Contains(p["InaccessiblePaths"], d.DecisionRoot) {
 			t.Fatal("missing privilege restrictions")
 		}
 		credentialRole := op == monitor.Discover || op == monitor.FetchJob || op == monitor.AuthCheck
