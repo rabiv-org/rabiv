@@ -112,9 +112,17 @@ claims are excluded, not treated as verified attribution. No timestamp is inferr
 
 After capture, bounded grace refreshes jobs for terminal metadata, then fetches
 metadata/archives and correlates the shared capture before isolated Worker
-processing/finalization. A slow static scan cannot consume the runtime processing
-deadline first. Finalization retains its bounded grace after SIGTERM, but the
-session still records interruption and exits nonzero.
+processing/finalization. Absolute phase deadlines reserve capacity independently
+for runtime correlation and assessment: discovery ends by 1/12 of the configured
+grace, Fetch by 1/3, correlation by 1/2, static work by 3/4, assessment by 9/10,
+and session cleanup by 19/20. Summary persistence uses the remaining grace, at
+most 15 seconds. Unused earlier time is available to later phases. The default
+300-second grace and all configured limits are unchanged; a slow Fetch or scan
+can exhaust its own phase and produce a partial session earlier than before.
+Finalization retains this grace after SIGTERM, records interruption and exits
+nonzero. Report-channel initialization failure after OPEN explicitly requests
+FINISH without starting capture, preserving the original error and any
+unconfirmed-cleanup status.
 Final reports use exact committed per-job refs and the unchanged verification core.
 Runtime-only jobs do not download artifacts. Unknown/nonterminal jobs still receive
 an assessment attempt with missing refs/explicit codes. No missing producer evidence
@@ -127,11 +135,17 @@ units have NNP, empty caps, per-role groups, bounded resources and protected pat
 Only Fetch gets credential/network acquisition; Worker remains the existing sandbox.
 Actual enforcement remains a target-test requirement.
 
-Cancellation is handled while operations run. A cancel ACK confirms only the
-request, not quiescence: the client retains each canceled request for up to 60
-seconds to receive its terminal ACK before starting the next stage. It preserves
-partial refs and returns the original cancellation error. Missing terminal ACK
-closes the connection and reports unconfirmed cleanup. Controller requests owned Capture
+Cancellation is handled while operations run. Each operation deadline includes
+writer admission, work, cancellation delivery and terminal ACK, rather than
+adding a new timeout after its deadline. The client reserves up to 65 seconds
+(5 seconds for delivery and 60 for the ACK); for short budgets it reserves 80%
+of the remaining time. A cancel ACK confirms only the request, not quiescence:
+the canceled request remains registered until its terminal ACK or the bounded
+cleanup deadline. Partial refs and the original cancellation error survive.
+Missing terminal ACK closes the connection and reports unconfirmed cleanup,
+instead of reusing a possibly busy dispatcher. Very short configured grace is
+best effort and cannot guarantee real OS cleanup fits; it is not a latency SLA.
+Controller requests owned Capture
 stop without abandoning its stdout ACK; helper rechecks nonce + InvocationID before
 stopping. Partial accepted observations/refs survive where committable. Finalization
 uses its bounded grace even after user cancellation, then writes a summary. Role

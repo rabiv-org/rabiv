@@ -6,35 +6,45 @@ import (
 	"time"
 )
 
-func (e Engine) finalize(parent context.Context, s *sessionState) {
+func (e Engine) finalize(parent context.Context, s *sessionState) time.Time {
 	grace := time.Duration(e.Config.Limits.FinalizationSeconds) * time.Second
-	deadline := time.Now().Add(grace)
-	work, cancel := context.WithDeadline(context.WithoutCancel(parent), deadline.Add(-grace/3))
+	start := time.Now()
+	deadline := start.Add(grace)
+	ctx, cancel := context.WithDeadline(context.WithoutCancel(parent), deadline)
 	defer cancel()
 	if !s.summary.Interrupted {
-		e.postCaptureDiscovery(work, s, grace/4)
+		e.postCaptureDiscovery(ctx, s, grace/12)
 	}
 	s.summary.Jobs = make([]JobSummary, len(s.order))
 	for i, handle := range s.order {
 		j := s.jobs[handle]
 		s.summary.Jobs[i] = JobSummary{Handle: handle, JobID: j.Metadata.Build.Identity.JobID, Binding: j.Binding, State: "INCOMPLETE", Codes: []string{}}
 	}
-	e.parallel(work, len(s.order), func(ctx context.Context, i int) { e.fetchJob(ctx, s, i) })
-	r, err := e.Control.Execute(work, Request{Operation: ProcessCapture, Session: s.summary.SessionID}, nil)
+	// Absolute phase ends include terminal-ACK/cleanup time. A slow acquisition
+	// cannot borrow the independently reserved runtime or assessment capacity.
+	fetch, stopFetch := context.WithDeadline(ctx, start.Add(grace/3))
+	e.parallel(fetch, len(s.order), func(ctx context.Context, i int) { e.fetchJob(ctx, s, i) })
+	stopFetch()
+	runtime, stopRuntime := context.WithDeadline(ctx, start.Add(grace/2))
+	r, err := e.Control.Execute(runtime, Request{Operation: ProcessCapture, Session: s.summary.SessionID}, nil)
+	stopRuntime()
 	if err != nil || r.State != "COMPLETED" {
 		s.summary.Codes = append(s.summary.Codes, "RUNTIME_FAILED")
 	}
 	// Static scanning cannot consume the deadline before independent runtime
 	// processing. Both domains still feed the same final core assessment.
-	e.parallel(work, len(s.order), func(ctx context.Context, i int) { e.processJob(ctx, s, i) })
-	report, cancelReports := context.WithDeadline(context.WithoutCancel(parent), deadline)
-	defer cancelReports()
+	static, stopStatic := context.WithDeadline(ctx, start.Add(grace*3/4))
+	e.parallel(static, len(s.order), func(ctx context.Context, i int) { e.processJob(ctx, s, i) })
+	stopStatic()
+	report, cancelReports := context.WithDeadline(ctx, start.Add(grace*9/10))
 	e.parallel(report, len(s.order), func(ctx context.Context, i int) { e.assessJob(ctx, s, i) })
+	cancelReports()
 	for _, row := range s.summary.Jobs {
 		if row.State == "ASSESSED" {
 			e.emit(Event{Kind: "JOB_FINAL", SessionID: s.summary.SessionID, JobID: row.JobID, Status: row.Status, Reference: row.Report})
 		}
 	}
+	return deadline
 }
 
 func (e Engine) postCaptureDiscovery(ctx context.Context, s *sessionState, limit time.Duration) {

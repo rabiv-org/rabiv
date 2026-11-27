@@ -139,6 +139,8 @@ type Reply struct {
 
 // Control is consumed by the nonroot engine. Execute may run concurrently;
 // cancellation must not wait for a long-running operation to finish first.
+// A context deadline bounds the entire operation, including any terminal-ACK
+// wait. An unconfirmed cleanup must not be reported as successful completion.
 type Control interface {
 	Execute(context.Context, Request, func(Reply)) (Reply, error)
 	Close() error

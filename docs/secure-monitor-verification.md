@@ -15,6 +15,12 @@ and safe CI isolation before any live mutation. No other project/VM is implicit.
 Expected operational envelope: one automatically discovered artifact-bearing job,
 one normal <=720-second capture, one <=60-second cancellation/service-parity
 capture, finalization <=300 seconds/session, serialized Worker <=180 seconds/job.
+The phase ends documented in `secure-monitor.md` include terminal ACK waits;
+the Worker unit maximum is not a promise that every scan receives 180 seconds
+within that session budget. Verify actual cancellation/owned-stop ordering and
+partial committed refs against the tested revision. Virtual-time regressions
+establish control sequencing and assessment preservation, not systemd cleanup
+latency or target OS enforcement.
 All admission/operation/storage limits are enforced by the application. Stop on
 failed preflight or an unapproved remedy; do not replay jobs merely to get PASS.
 

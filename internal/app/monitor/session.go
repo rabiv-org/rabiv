@@ -87,20 +87,17 @@ func (e Engine) Run(ctx context.Context) (Summary, artifact.ObjectReference, err
 	}
 	s := sessionState{summary: Summary{Version: "session-report/v1", SessionID: opened.Session, ConfigDigest: e.ConfigDigest, PolicyDigest: e.PolicyDigest, StartedAt: time.Now().UTC(), Jobs: []JobSummary{}, Excluded: []ExcludedJob{}, Codes: []string{}}, jobs: map[string]RegisteredJob{}}
 	if err = e.Reports.Open(opened.Session, opened.ReportChannel, opened.SummaryChannel); err != nil {
-		return s.summary, zero, err
+		cleanupErr := e.finishSession(ctx, &s.summary, time.Now().Add(60*time.Second))
+		return s.summary, zero, errors.Join(err, cleanupErr)
 	}
 	e.captureAndDiscover(ctx, &s)
 	s.summary.Interrupted = s.summary.Interrupted || ctx.Err() != nil
-	e.finalize(ctx, &s)
-	cleanup, cancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
-	finished, finishErr := e.Control.Execute(cleanup, Request{Operation: FinishSession, Session: opened.Session}, nil)
-	cancel()
-	if finishErr != nil || finished.State != "COMPLETED" {
-		s.summary.Codes = append(s.summary.Codes, "CLEANUP_UNCONFIRMED")
-	}
+	deadline := e.finalize(ctx, &s)
+	grace := time.Duration(e.Config.Limits.FinalizationSeconds) * time.Second
+	_ = e.finishSession(ctx, &s.summary, deadline.Add(-grace/20))
 	s.summary.Interrupted = s.summary.Interrupted || ctx.Err() != nil
 	s.summary.FinishedAt = time.Now().UTC()
-	persist, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	persist, cancel := context.WithDeadline(context.WithoutCancel(ctx), minTime(deadline, time.Now().Add(15*time.Second)))
 	ref, err := e.Reports.PutSummary(persist, s.summary)
 	cancel()
 	if err != nil {
@@ -110,6 +107,24 @@ func (e Engine) Run(ctx context.Context) (Summary, artifact.ObjectReference, err
 		return s.summary, ref, ErrSession
 	}
 	return s.summary, ref, nil
+}
+
+func minTime(a, b time.Time) time.Time {
+	if a.Before(b) {
+		return a
+	}
+	return b
+}
+
+func (e Engine) finishSession(ctx context.Context, s *Summary, deadline time.Time) error {
+	cleanup, cancel := context.WithDeadline(context.WithoutCancel(ctx), minTime(deadline, time.Now().Add(60*time.Second)))
+	defer cancel()
+	r, err := e.Control.Execute(cleanup, Request{Operation: FinishSession, Session: s.SessionID}, nil)
+	if err != nil || r.State != "COMPLETED" {
+		s.Codes = append(s.Codes, "CLEANUP_UNCONFIRMED")
+		return errors.Join(ErrSession, err)
+	}
+	return nil
 }
 
 func (s Summary) complete() bool {
