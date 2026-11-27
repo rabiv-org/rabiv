@@ -54,6 +54,62 @@ func TestPrincipalAuthorizationIsNotSharedGroupAuthorization(t *testing.T) {
 	}
 }
 
+func TestSessionRejectionKeepsControlReplyBinding(t *testing.T) {
+	for _, tc := range []struct {
+		name, session           string
+		opened, finished, fatal bool
+	}{
+		{"foreign", "foreign", true, false, false},
+		{"not_opened", "session", false, false, false},
+		{"finished", "session", true, true, false},
+		{"fatal", "session", true, false, true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			defer cancel()
+			a, b := net.Pipe()
+			defer func() { _ = a.Close() }()
+			d := &Dispatcher{opened: tc.opened, finished: tc.finished, fatal: tc.fatal, layout: Layout{ID: "session"}}
+			serverDone := make(chan error, 1)
+			go func() { serverDone <- serve(ctx, a, false, 10, 2, d) }()
+			c := newClient(b)
+			defer func() { _ = c.Close() }()
+			q := monitor.Request{ID: "reject", Operation: monitor.Assess, Session: tc.session, Job: "foreign"}
+			r, err := c.Execute(ctx, q, nil)
+			if err != nil || r.ID != q.ID || r.Session != q.Session || r.State != "FAILED" || r.Code != "INVALID_SESSION" {
+				t.Fatalf("session rejection lost its reply binding: reply=%+v error=%v", r, err)
+			}
+			if r.Reference != nil || r.ReportChannel != "" || r.SummaryChannel != "" || len(r.Jobs) != 0 {
+				t.Fatal("session rejection exposed authorized results")
+			}
+			if tc.name == "foreign" {
+				r, err = c.Execute(ctx, monitor.Request{Operation: monitor.FinishSession, Session: "session"}, nil)
+				if err != nil || r.Session != "session" || r.State != "COMPLETED" {
+					t.Fatalf("foreign rejection disrupted the owned session: reply=%+v error=%v", r, err)
+				}
+			}
+			_ = c.Close()
+			if err = <-serverDone; err != nil {
+				t.Fatal(err)
+			}
+		})
+	}
+}
+
+func TestControlClientRejectsUnboundTerminalReply(t *testing.T) {
+	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
+	defer cancel()
+	for _, session := range []string{"", "foreign"} {
+		c := &Client{done: make(chan struct{})}
+		replies := make(chan monitor.Reply, 1)
+		replies <- monitor.Reply{Session: session, State: "FAILED", Code: "INVALID_SESSION"}
+		_, err := c.wait(ctx, monitor.Request{Session: "session"}, replies, nil)
+		if !errors.Is(err, monitor.ErrControl) {
+			t.Fatalf("accepted unbound reply session %q: %v", session, err)
+		}
+	}
+}
+
 func TestLongRunningOperationDoesNotBlockCancellation(t *testing.T) {
 	ctx, stop := context.WithTimeout(context.Background(), 5*time.Second)
 	defer stop()
