@@ -135,32 +135,32 @@ func (b *boundCI) Artifacts(ctx context.Context, id build.Identity) ([]byte, err
 
 func runFetchSessionChild(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) != 4 || args[2] != "--credential-fd" || args[3] != "3" {
-		return monitor.ErrRequest
+		return fetchFailure(out, "FETCH_REQUEST_INVALID", monitor.ErrRequest)
 	}
 	var in launcher.FetchInput
 	if err := launcher.ReadRoleInput(args[:2], &in); err != nil {
-		return err
+		return fetchFailure(out, "FETCH_REQUEST_INVALID", err)
 	}
 	c, err := in.Config()
 	if err != nil {
-		return err
+		return fetchFailure(out, "FETCH_CONFIG_INVALID", err)
 	}
 	if err = validateFetchInput(in, c); err != nil {
-		return err
+		return fetchFailure(out, "FETCH_REQUEST_INVALID", err)
 	}
 	collector, worker, finalizer, err := fetchStores(in.CollectorChannel, in.WorkerChannel, in.FinalizerChannel)
 	if err != nil {
-		return err
+		return fetchFailure(out, "FETCH_CHANNEL_SETUP_FAILED", err)
 	}
 	defer func() { _ = finalizer.Close(); _ = worker.Close(); _ = collector.Close() }()
 	token, err := credential(3)
 	if err != nil {
-		return err
+		return fetchFailure(out, "FETCH_CREDENTIAL_PIPE_FAILED", err)
 	}
 	defer clear(token)
 	client, err := gitlab.New(gitlab.Config{Instance: c.GitLab.Instance, ArtifactOrigins: c.GitLab.ArtifactOrigins, Timeout: 2 * time.Minute, MaxMetadata: 1 << 20, MaxArchive: 32 << 20}, token, nil)
 	if err != nil {
-		return err
+		return fetchFailure(out, "FETCH_CLIENT_SETUP_FAILED", err)
 	}
 	defer client.Close()
 	ack, operationErr := sessionFetch(ctx, client, ingest.FetchChannels{Collector: collector, Worker: worker, Finalizer: finalizer}, c, in)

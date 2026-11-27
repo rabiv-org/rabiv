@@ -46,6 +46,14 @@ zeroization. Existing loaded credentials survive replacement/removal until that
 role exits. Local removal does not revoke GitLab tokens. Revoke test/rotated tokens
 in GitLab. Candidate/staging residue after crashes is private, not an active ref.
 
+Fetch bootstrap/setup failures return a fixed `FETCH_*` stage code with a nonzero
+exit, without raw exception text or credential values. Such an ACK does not mean
+GitLab rejected the token, and never approves a candidate. An existing child ACK
+(including partial committed references) is forwarded unchanged; partial or
+malformed output remains invalid rather than receiving a second fallback ACK.
+Missing/invalid ACK or unconfirmed cleanup still fails closed and can retain the
+active marker for administrator review.
+
 Monitor outputs escaped JSON events and a committed `summary_ref`. Exit 0 means a
 session completed and reports were read successfully; VIOLATION is successful
 detection, not a process failure. ERROR, interrupted capture, discovery gaps,

@@ -1,8 +1,10 @@
 package launcher
 
 import (
+	"encoding/json"
 	"testing"
 
+	"github.com/rabiv-org/rabiv/internal/app/monitor"
 	"golang.org/x/sys/unix"
 )
 
@@ -16,6 +18,19 @@ func TestCiphertextRequiresPrivateRootRegularSingleLink(t *testing.T) {
 		change(&st)
 		if validCipherMetadata(st) {
 			t.Fatalf("accepted unsafe metadata: %+v", st)
+		}
+	}
+}
+
+func TestFetchSetupFailureACKNeverAuthorizesCredential(t *testing.T) {
+	for _, code := range []string{"FETCH_REQUEST_INVALID", "FETCH_CONFIG_INVALID", "FETCH_CHANNEL_SETUP_FAILED", "FETCH_EXECUTABLE_INVALID", "FETCH_CREDENTIAL_LOAD_FAILED", "FETCH_CREDENTIAL_PIPE_FAILED", "FETCH_CHILD_START_FAILED", "FETCH_CHILD_FAILED", "FETCH_CLIENT_SETUP_FAILED"} {
+		ack := FetchACK{Code: code}
+		data, err := json.Marshal(ack)
+		if err != nil || !knownACK(monitor.AuthCheck, data) {
+			t.Fatal("explicit role failure is not a recognized terminal ACK", code)
+		}
+		if validAuthACK(ack) {
+			t.Fatal("setup failure could authorize a credential", code)
 		}
 	}
 }
