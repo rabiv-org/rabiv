@@ -225,3 +225,41 @@ Runtime coverage stays UNKNOWN; event loss, unsupported sources and ambiguity ar
 retained. File-write intent is not a completed write; TCP intent is not a transfer;
 digest matching is not provenance authentication or build causation. No publisher,
 genuine release ALLOW, policy ownership proof or continuous monitoring is added.
+
+## Shared runtime uncertainty
+
+Automated batch processing writes internal `runtime-evidence/v2`. The public v1
+manifest, shared events, attribution, process/parent flags, diagnostic counts and
+capture-wide gap list are unchanged. A bounded `uncertainty` context distinguishes
+capture faults from job/role metadata faults. Capture interruption, truncation,
+loss and unidentified metadata remain conservative. Independent actual state
+snapshots may account for lifecycle notifications and pre-first-start snapshots;
+notification times never replace missing runtime timestamps. An unwitnessed start
+or restart remains uncertain. Expired, positively foreign metadata does not imply
+a gap in another job; all container IDs/epochs still compete during attribution.
+
+The Verifier checks context shape, bounds, identities, visible gaps, and exact
+manifest/window bindings after verifying the object bytes. It does not read the
+original capture again to authenticate the producer's relevance classification.
+The context has the same trusted-producer limitation as derived attribution.
+Reports retain the original shared gap list; per-rule reasons describe blocking
+uncertainty for the selected job and roles. A clean observational rule does not
+claim that the shared capture has no gaps.
+
+Unattributed rows never count as job observations or confirmed violations. A known
+nonviolating value may be irrelevant to a particular rule; an unusable value,
+possible violation, unsupported event or relevant ambiguity stays inconclusive.
+Only selected, matched observations can support findings. Missing process linkage
+is evaluated for the rule's event kind; an exit without its own observed exec does
+not establish a missed executable observation. Parent linkage is preserved but is
+not required by direct executable/file/destination rules. Source loss and genuine
+capture faults are not filtered to obtain a clean result.
+
+Legacy `runtime-evidence/v1` keeps its conservative gap/linkage behavior; the
+one-shot legacy producer remains v1. Upgrade batch Collector and Verifier together:
+old consumers reject v2. The v2 context is bounded by 1024 jobs, the existing 1 MiB
+aggregate target metadata, at most 15 closed role/code pairs per job and five
+capture gaps. Go-encoder tests bound its bytes by 3,146,752; with the field wrapper,
+the total evidence upper bound is 1,058,655,952 bytes, below the unchanged 1 GiB
+ceiling. Capture defaults, weighted scope admission and manifest limits do not
+change; scope-budget exhaustion can still occur under default capture settings.

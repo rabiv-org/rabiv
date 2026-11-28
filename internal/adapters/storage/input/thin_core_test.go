@@ -194,7 +194,16 @@ func coreFixture(t *testing.T, mode string) coreInput {
 	if err != nil {
 		t.Fatal(err)
 	}
-	er, err := collect.Produce(ctx, captures, runtime, cr, []build.Context{job}, job.Identity, "workflow", "runtime", at, 64<<10)
+	var er artifact.ObjectReference
+	if mode == "batch_background" || mode == "batch_runtime_violation" {
+		rows, batchErr := collect.ProduceBatch(ctx, captures, runtime, collect.BatchRequest{Capture: cr, Targets: []collect.Target{{Build: job, WorkflowID: "workflow", ManifestID: "runtime"}}, ID: "shared-runtime", RunnerSystemID: "runner", HostID: c.HostID, BootID: c.BootID, At: at, MaxCapture: 64 << 10})
+		if batchErr != nil || len(rows) != 1 || rows[0].Reference == nil {
+			t.Fatalf("batch failed before stored assessment: %+v %v", rows, batchErr)
+		}
+		er = *rows[0].Reference
+	} else {
+		er, err = collect.Produce(ctx, captures, runtime, cr, []build.Context{job}, job.Identity, "workflow", "runtime", at, 64<<10)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -219,8 +228,15 @@ func coreCapture(job build.Context, at time.Time, mode string) correlate.Capture
 		{Kind: correlate.TCPConnect, At: at.Add(6 * time.Second), Source: "TETRAGON", ContainerID: id[:19], ExecID: "exec", DestinationAddress: "10.0.0.1", DestinationPort: 443},
 		{Kind: correlate.FileWriteIntent, At: at.Add(7 * time.Second), Source: "TETRAGON", ContainerID: id[:19], ExecID: "exec", FilePath: "/build/output", WriteMask: 2},
 	}}
-	if mode == "runtime_violation" || mode == "runtime_and_scan_error" {
+	if mode == "runtime_violation" || mode == "runtime_and_scan_error" || mode == "batch_runtime_violation" {
 		c.Events[0].Binary = "/usr/bin/forbidden"
+	}
+	if mode == "batch_background" || mode == "batch_runtime_violation" {
+		c.Containers[0].RunnerSystemID = "runner"
+		c.Events = append(c.Events,
+			correlate.Event{Kind: correlate.ProcessExec, At: at.Add(5 * time.Second), Source: "TETRAGON", ExecID: "unattributed", Binary: "/usr/bin/go"},
+			correlate.Event{Kind: correlate.ProcessExit, At: at.Add(8 * time.Second), Source: "TETRAGON", ContainerID: id[:17], ExecID: "unseen-fork", ParentExecID: "exec"},
+		)
 	}
 	if mode == "tcp_violation" {
 		c.Events[1].DestinationAddress, c.Events[1].DestinationPort = "10.0.0.99", 8080
@@ -264,6 +280,7 @@ func TestThinCoreStoredEvidenceOutcomes(t *testing.T) {
 		want verify.Status
 	}{
 		{"normal", verify.NoViolationObserved}, {"runtime_violation", verify.Violation},
+		{"batch_background", verify.NoViolationObserved}, {"batch_runtime_violation", verify.Violation},
 		{"multiple_subjects", verify.NoViolationObserved},
 		{"tcp_violation", verify.Violation}, {"file_violation", verify.Violation},
 		{"tamper", verify.Violation}, {"joint_change", verify.NoViolationObserved},

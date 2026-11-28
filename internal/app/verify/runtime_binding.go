@@ -14,7 +14,7 @@ var errRuntimeBinding = errors.New("invalid derived runtime evidence")
 
 func validateRuntimeRecord(r runtimeRecord) error {
 	v := r.Result
-	if r.Version != "runtime-evidence/v1" || r.CaptureRef.Validate() != nil {
+	if r.CaptureRef.Validate() != nil || !validUncertaintyVersion(r) {
 		return errRuntimeBinding
 	}
 	if !boundedRuntimeRows(v) {
@@ -32,6 +32,16 @@ func validateRuntimeRecord(r runtimeRecord) error {
 		return err
 	}
 	return validateRuntimeNotes(v)
+}
+
+func validUncertaintyVersion(r runtimeRecord) bool {
+	switch r.Version {
+	case "runtime-evidence/v1":
+		return r.Uncertainty == nil
+	case "runtime-evidence/v2":
+		return r.Uncertainty != nil && r.Uncertainty.Validate(r.Result) == nil
+	}
+	return false
 }
 
 func boundedRuntimeRows(v correlate.Result) bool {
@@ -72,6 +82,9 @@ func validResolution(a correlate.AttributedEvent) bool {
 }
 
 func bindRuntime(r runtimeRecord, b evidence.Bundle, q Request) error {
+	if r.Uncertainty != nil && !bindUncertainty(*r.Uncertainty, b, q) {
+		return errRuntimeBinding
+	}
 	target := map[string]build.ExecutionScope{}
 	for _, s := range r.Result.Scopes {
 		if q.HostID != "" && s.Execution.HostID != q.HostID || q.BootID != "" && s.Execution.BootID != q.BootID {
@@ -94,6 +107,18 @@ func bindRuntime(r runtimeRecord, b evidence.Bundle, q Request) error {
 		return err
 	}
 	return bindObservations(r.Result, b, target)
+}
+
+func bindUncertainty(u correlate.UncertaintyContext, b evidence.Bundle, q Request) bool {
+	if b.ObservationWindow == nil || !u.Window.From.Equal(b.ObservationWindow.From) || !u.Window.Until.Equal(b.ObservationWindow.Until) {
+		return false
+	}
+	for _, j := range u.Jobs {
+		if j.Build == q.Build.Identity {
+			return true
+		}
+	}
+	return false
 }
 
 func bindRuntimeGaps(gaps []evidence.Gap, b evidence.Bundle) error {

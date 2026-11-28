@@ -3,6 +3,7 @@ package collect
 import (
 	"context"
 	"errors"
+	"io"
 	"time"
 
 	v1 "github.com/rabiv-org/rabiv/contracts/v1"
@@ -61,7 +62,13 @@ func ProduceBatch(ctx context.Context, source acquire.Source, sink acquire.Sink,
 		if c.HostID != q.HostID || c.BootID != q.BootID {
 			return nil, errors.New("capture host or boot binding mismatch")
 		}
-		shared, err = putEvidence(ctx, sink, q.ID, q.Capture, r)
+		uncertainty := correlate.DescribeUncertainty(c, complete, q.RunnerSystemID)
+		if err := uncertainty.Validate(r); err != nil {
+			return nil, err
+		}
+		shared, err = putObject(ctx, sink, q.ID, correlate.MaxEvidenceBytes, func(w io.Writer) error {
+			return encodeRuntimeEvidence(ctx, w, q.Capture, r, &uncertainty)
+		})
 		if err != nil {
 			return nil, err
 		}

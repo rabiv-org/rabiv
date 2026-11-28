@@ -95,7 +95,15 @@ func putObject(ctx context.Context, sink acquire.Sink, id string, limit int64, e
 }
 
 func encodeEvidence(ctx context.Context, w io.Writer, ref artifact.ObjectReference, r correlate.Result) error {
-	if _, err := io.WriteString(w, `{"version":"runtime-evidence/v1","capture_ref":`); err != nil {
+	return encodeRuntimeEvidence(ctx, w, ref, r, nil)
+}
+
+func encodeRuntimeEvidence(ctx context.Context, w io.Writer, ref artifact.ObjectReference, r correlate.Result, uncertainty *correlate.UncertaintyContext) error {
+	version := "runtime-evidence/v1"
+	if uncertainty != nil {
+		version = "runtime-evidence/v2"
+	}
+	if _, err := io.WriteString(w, `{"version":"`+version+`","capture_ref":`); err != nil {
 		return err
 	}
 	if err := writeJSON(w, ref); err != nil {
@@ -113,7 +121,18 @@ func encodeEvidence(ctx context.Context, w io.Writer, ref artifact.ObjectReferen
 	if err := encodeRows(ctx, w, `],"diagnostics":[`, r.Diagnostics); err != nil {
 		return err
 	}
-	_, err := io.WriteString(w, `]}}`)
+	if _, err := io.WriteString(w, `]}`); err != nil {
+		return err
+	}
+	if uncertainty != nil {
+		if _, err := io.WriteString(w, `,"uncertainty":`); err != nil {
+			return err
+		}
+		if err := writeJSON(w, uncertainty); err != nil {
+			return err
+		}
+	}
+	_, err := io.WriteString(w, `}`)
 	return err
 }
 
