@@ -299,10 +299,15 @@ func TestRuntimeUncertaintyContextBinding(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			c, q := relevanceFixture()
+			// A known raw gap isolates invalid-role rejection from gap binding.
+			c.Gaps = []evidence.Gap{{Code: evidence.ScopeMetadataUnavailable}}
 			s := produceRuntime(t, c, &q, "runner", false)
 			var r runtimeRecord
 			if err := json.Unmarshal(s["runtime"], &r); err != nil {
 				t.Fatal(err)
+			}
+			if validateRuntimeRecord(r) != nil {
+				t.Fatal("context fixture invalid before mutation")
 			}
 			tc.change(&r)
 			data, err := json.Marshal(r)
