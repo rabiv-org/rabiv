@@ -40,7 +40,7 @@ func ValidExportAddress(address string) bool {
 // Export owns only the approved tetra getevents subprocess and its pipe. It
 // installs no tracing policy and does not assert that any sensor is enabled.
 type Export struct {
-	Pipe   *os.File
+	pipe   *os.File
 	cancel context.CancelFunc
 	done   chan error
 	once   sync.Once
@@ -81,17 +81,19 @@ func OpenExport(ctx context.Context, binary, address string) (*Export, error) {
 		_ = pipe.Close()
 		return nil, ErrExport
 	}
-	e := &Export{Pipe: pipe, cancel: cancel, done: make(chan error, 1)}
+	e := &Export{pipe: pipe, cancel: cancel, done: make(chan error, 1)}
 	go func() { e.done <- cmd.Wait() }()
 	return e, nil
 }
+
+func (e *Export) Read(p []byte) (int, error) { return e.pipe.Read(p) }
 
 func (e *Export) Close() error {
 	e.once.Do(func() {
 		select {
 		case err := <-e.done:
 			e.cancel()
-			_ = e.Pipe.Close()
+			_ = e.pipe.Close()
 			if err != nil {
 				e.err = ErrExport
 			}
@@ -99,7 +101,7 @@ func (e *Export) Close() error {
 		default:
 		}
 		e.cancel()
-		_ = e.Pipe.Close()
+		_ = e.pipe.Close()
 		select {
 		case err := <-e.done:
 			var exit *exec.ExitError

@@ -80,9 +80,9 @@ func prepareCapture(o captureOptions) (*input.Store, string, error) {
 	return sink, value, e
 }
 
-// source is the same os.File owned by its entrypoint/exporter. Stream shutdown
-// closes that object, not a second wrapper around a potentially reused FD number.
-func captureSource(ctx context.Context, o captureOptions, source *os.File, sink *input.Store, out io.Writer) error {
+// source is owned by its entrypoint/exporter. Closing an exporter must cancel
+// its subprocess before closing the pipe, rather than induce a broken-pipe exit.
+func captureSource(ctx context.Context, o captureOptions, source io.ReadCloser, sink *input.Store, out io.Writer) error {
 	stream, e := tetragon.NewStream(source, 1<<20)
 	if e != nil {
 		return e
