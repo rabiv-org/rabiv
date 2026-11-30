@@ -309,7 +309,11 @@ func (d *Dispatcher) capture(ctx context.Context, notify func(monitor.Reply)) mo
 	d.captureRef = &ref
 	d.mu.Unlock()
 	r := monitor.Reply{State: "COMPLETED", Reference: &ref}
-	_, stats, _ := d.checkpoints.snapshot()
+	_, stats, invalid := d.checkpoints.snapshot()
+	if invalid {
+		stats.Failed++
+		r.Code = "CHECKPOINT_DESCRIPTOR_INVALID"
+	}
 	r.Checkpoints = &stats
 	if runErr != nil {
 		d.mu.Lock()

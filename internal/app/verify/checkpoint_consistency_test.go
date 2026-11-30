@@ -135,3 +135,19 @@ func TestCheckpointPrefixBindingFailureCannotSupportFinalRuntimeFinding(t *testi
 		t.Fatalf("contradictory prefix became a final finding: %+v %v", a, err)
 	}
 }
+
+func TestCheckpointKeepsPreviousAlertsWhenRunnerBindingBecomesUncertain(t *testing.T) {
+	source, q, _, p := checkpointFixture(t, nil)
+	first, err := EvaluateRuntimeCheckpoint(t.Context(), source, q, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	q.Sequence, q.CheckpointID = 2, "checkpoint-2"
+	q.PreviousPrefix = &first.Prefix
+	q.PreviousAlerts = first.Alerts
+	q.Targets[0].Binding = "UNRESOLVED_RUNNER"
+	r, err := EvaluateRuntimeCheckpoint(t.Context(), source, q, p)
+	if err != nil || len(r.Alerts) != 0 || r.Jobs[0].State != "INCONCLUSIVE" || !slices.Contains(r.Jobs[0].Reasons, "JOB_RUNNER_BINDING_UNRESOLVED") {
+		t.Fatalf("uncertain runner became an attributed alert or discarded ledger: %+v %v", r, err)
+	}
+}

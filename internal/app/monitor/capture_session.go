@@ -73,6 +73,9 @@ func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
 		case result := <-done:
 			s.summary.CaptureRef = result.reply.Reference
 			s.summary.Provisional.Capture = result.reply.Checkpoints
+			if result.reply.Code == "CHECKPOINT_DESCRIPTOR_INVALID" {
+				s.summary.Provisional.note(result.reply.Code)
+			}
 			if result.err != nil || result.reply.State != "COMPLETED" {
 				s.summary.Codes = append(s.summary.Codes, "RUNTIME_FAILED")
 			}

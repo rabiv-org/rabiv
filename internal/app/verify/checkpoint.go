@@ -351,6 +351,10 @@ func (q RuntimeCheckpointRequest) snapshot() RuntimeCheckpointRequest {
 			value := *j.Build.Source
 			j.Build.Source = &value
 		}
+		if j.CreatedAt != nil {
+			value := *j.CreatedAt
+			j.CreatedAt = &value
+		}
 		if j.StartedAt != nil {
 			value := *j.StartedAt
 			j.StartedAt = &value
