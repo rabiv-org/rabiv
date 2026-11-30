@@ -142,3 +142,72 @@ sanitized operational failures and cleanup ledger root-private in a persistent
 evidence directory. Export only an explicitly approved sanitized copy. Revoke
 the lab token separately. Record any residual encrypted staging/active marker or
 unit requiring administrator recovery. No remote cleanup is implied by local tests.
+
+
+## Early-alert/concurrent acceptance delta
+
+This extension requires a new bounded owner authorization; the earlier one-job
+procedure and historical results do not authorize it. Reuse the accepted GOAL 02
+inventory/ledger, isolation baseline and safe lab configuration. Perform only a
+delta check: current boot, retained ownership/inodes/hashes, quiescence, free space,
+volatile runtime-unit restoration, configured sensor hooks, credential availability
+and actual Runner capacity. Restore `/run/systemd/system` definitions after reboot
+only under explicit authorization. Do not adopt conflicting resources. The last
+observed Runner concurrency/limit was two: **A09 is blocked unless at least three
+slots on the same intended Runner host are verified**. Increasing capacity is an
+explicit operational change with backup/restore, not a silent remedy.
+
+Proposed execution inventory: retained seven accounts/sixteen groups and directed
+channels; no additional identities or service. Install exact reviewed binaries
+under existing ownership/ledger controls, preserving prior evidence. One active
+monitor; at most one provisional Collector/Verifier plus one discovery role and
+capture, existing bounded final workers, 2 GiB/CPU100%/64tasks per processing role.
+Measure aggregate concurrent CPU/RSS as well as individual cgroup usage. A
+720-second acceptance capture may be used to leave room for manual workloads;
+retain 300-second finalization. The 180-second profile remains supported but
+allows early work only in its first useful deadline window. Capture quota,
+number of CI jobs, controlled endpoints/files, auth calls, total deadline and
+rollback must be pinned in the owner-approved batch before any remote action.
+
+Use the existing branch-isolation/CI-validation and native credential procedures;
+keep runtime read credentials separate from operational GitLab writes. No new
+inspection framework, broad API token, tracing policy installation, Runner change
+or new image/dependency download is implicit. Check the selected Process, TCP and
+file-write-intent hooks against the existing sensor/profile. Stop on a missing
+prerequisite or material failure. Keep old and new revisions/evidence distinct.
+
+Local VM control test selection (compile first; execution requires approval):
+
+```bash
+go test -tags=rabiv_vmtest -c -o thin-vm.test ./test/thin
+# On the authorized Ubuntu target with reviewed root-owned deployment only:
+RABIV_GOAL03_VM=approved-dedicated-lab ./thin-vm.test \
+  -test.run='^TestVMCheckpointControl$' -test.v -test.timeout=2m
+```
+
+This selection proves real peer/control admission and denied request fields only;
+it creates two owned empty session layouts but no users, CI work or capture.
+Its PASS is not proof of actual checkpoint production/evaluation. The live batch
+must separately check the actual role UID/GID/groups/caps, network/secret denials,
+checkpoint read/write permissions, immutable-ref hashes, cancellation/terminal
+ACKs and session cleanup using the existing receipt/ledger procedure.
+
+| Criteria | Required evidence in the final batch / reuse boundary |
+| --- | --- |
+| A01, A07, A16 | Automatically discovered normal artifact build, actual Syft and supported explicitly unauthenticated lab provenance; normal independent result and assurance caveats. Native Runner claims remain separate. Invalid SBOM binding/scan errors may use the existing controlled isolated tests. |
+| A02–A04 | Runtime-violation job exercises actual Process, TCP and file-write-intent with harmless lab values. Retain native/correlated event timestamps/refs, exact rule matches and actual attribution; attempted connection or write intent is not a completed effect. |
+| A05–A06 | Static-tamper job records a supported SHA-256 claim, then changes the subject without regenerating the claim. Missing/malformed/incomplete provenance cases use reviewed live jobs where required; distinguish unavailable downloads from known absence. |
+| A08, A15 | Preserve full-epoch/collision, short/late jobs and known loss tests; one scoped cancellation while provisional work is pending/active checks partial refs, terminal ACK and no overlapping final roles. Local negative tests do not establish source coverage. |
+| A09 | At least three actual overlapping jobs: normal, runtime violation and static tamper, potentially different pipelines. Retain API start/end plus Docker scope epochs, host/boot/Runner/full CI identities; prove `max(start_i) < min(finish_i)`, distinct refs/workspaces and correct independent outcomes. |
+| A10 | A uniquely attributed provisional alert must be emitted **before** its violating job terminates. Record source event time, cutoff/commit, report/emission and job finish; report latency and final CONFIRMED/CORRECTED/WITHDRAWN/UNRESOLVED outcome. Fixtures cannot satisfy the live requirement. |
+| A11–A12 | Reuse accepted unchanged credential/Worker-path evidence with its exact revision and limitations; check newly used checkpoint roles/channels on target. No blanket reattribution of old VM results to new binaries. Any missing token-type requirement stays explicit. |
+| A13–A14 | Preserve existing controlled nine-handler/selection/binding/status tests; vary reviewed job selectors and pinned policy between sessions without Go edits. Never modify policy midway through a session or weaken a rule to obtain a clean case. |
+
+A named criterion remains pending until its required live/controlled evidence is
+present. Record exact source/binary hashes, policy/config refs, actual job/pipeline
+IDs, overlap, timing/resource measurements and outputs. Preserve initial failures;
+inspect existing application refs before any retry. No debug result becomes final
+acceptance merely because a later run succeeded. Finish with credential removal,
+paired receipts, lock release and owned session cleanup. Full retained deployment
+teardown after GOAL 03 acceptance requires ownership proof and explicit scope;
+never delete evidence needed for review. Owner review remains mandatory.

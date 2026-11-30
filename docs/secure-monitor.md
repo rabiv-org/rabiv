@@ -2,9 +2,11 @@
 
 `rabiv` adds automated discovery/composition to the functional core, not release
 authorization or a recoverable scheduler. The four internal commands, public v1
-contracts, Phase 2 handoff and existing Worker launcher remain available. Early
-checkpoints/alerts and three-job live acceptance are a later goal. New local
-tests do not establish target OS isolation or live CI acceptance.
+contracts, Phase 2 handoff and existing Worker launcher remain available. Bounded
+accumulated checkpoints provide provisional runtime alerts; final assessments
+remain independent. Three-job live acceptance and changed-path OS security
+verification require separately approved execution. Local tests do not establish
+those properties.
 
 ## Commands
 
@@ -263,3 +265,112 @@ capture gaps. Go-encoder tests bound its bytes by 3,146,752; with the field wrap
 the total evidence upper bound is 1,058,655,952 bytes, below the unchanged 1 GiB
 ceiling. Capture defaults, weighted scope admission and manifest limits do not
 change; scope-budget exhaustion can still occur under default capture settings.
+
+
+## Accumulated checkpoints and early alerts
+
+Set `capture.checkpoint_interval_seconds` to a positive value to enable early
+work; zero/omission keeps final-only operation. Snapshot interval is
+`max(configured, 5, ceil(duration_seconds/24))` seconds. This is tuning, not a
+latency SLA. Controller queries the helper's latest committed snapshot every
+five seconds; unchanged queries launch no role. One evaluation is active, one
+pending request is coalesced, and capture subscriptions are never restarted.
+
+The receiving goroutine freezes an admitted observation prefix plus the current
+gaps/diagnostics/loss and **all** container epochs. Serialization/storage occurs
+outside it with one publisher and a 30-second bound. Queued telemetry and pending
+inventory can contain older observations: a snapshot cut is not a source
+watermark, complete coverage claim or job end. Early admission reuses M05's
+incremental counters; final admission/defaults remain unchanged.
+
+| Provisional resource | Session/profile ceiling |
+| --- | --- |
+| Snapshot publications / evaluations | 24 each |
+| Accumulated raw snapshot | 16 MiB, 10,000 events+container observations, 10,000 diagnostics |
+| Correlated runtime object / consumer | 32 MiB |
+| Private role metadata / checkpoint result | 2 MiB / 1 MiB |
+| Alert identities / encoded ledger | 256 / 512 KiB across the session |
+| Additional reserved writes and retention | 1.5 GiB, charged to `max_store_bytes` |
+| Evaluation work / total operation | 25 seconds / up to 90 seconds including terminal-ACK reserve |
+
+The existing encoder-derived bound for the early runtime object is
+`16,777,216 + 1,131*10,000 + 19*10,000 + 980,992 + 4,096 + 3,146,752 + 16`
+= **32,409,072 bytes**, below 32 MiB. Every publication is sink-bounded. Per
+snapshot plus evaluation, capture/runtime/result and two private inputs consume
+at most 53 MiB; 24 attempts consume at most 1,272 MiB. The 1,536 MiB additional
+reservation covers that cumulative ceiling, including failed attempts and
+orphaned committed objects. Final 896 MiB/100,000-record capture, 1 GiB evidence
+and 1 MiB manifest ceilings remain unchanged. Serialized bytes and allocated
+bytes per benchmark do **not** prove peak RSS; role cgroup limits remain enforced
+separately, and target measurements are required.
+
+A prefix exceeding the early resource profile stops new snapshots explicitly;
+it does not truncate admitted observations or stop final capture. This may happen
+with the default 64 MiB/100,000-record capture. Weighted scope admission can also
+exhaust under defaults as before. Full-context/lifecycle/alert metadata that
+exceeds the 2 MiB private input budget skips that early evaluation explicitly.
+Statistics distinguish publication failures, coalescing, skipped/omitted work,
+resource exhaustion and insufficient deadline capacity.
+
+There must be at least 90 seconds left in the conservative session capture
+window before a new evaluation starts, reserving up to 65 seconds for cancellation
+and terminal ACK. Shorter sessions remain valid and produce final assessments,
+but report unavailable early capacity. On interruption, background operations
+are cancelled/drained before final roles. Their wait is inside the existing
+absolute finalization deadlines; a slow provisional path cannot borrow runtime,
+static or reporting capacity. Unconfirmed cleanup prevents further role launches
+and is not treated as a successful Cancel ACK. Background API/checkpoint requests
+reserve the remaining final-operation/cancellation quota.
+
+### Identity, running metadata and reconciliation
+
+Helper-pinned discovery metadata contains actual CI claims. Running jobs do not
+invoke terminal artifact Fetch: Collector consumes the admitted metadata through
+private root-owned input. An observed cutoff bounds provisional evaluation but
+never becomes `FinishedAt`. Missing actual start, unresolved Runner binding or
+ambiguous event attribution cannot support an attributed early alert.
+
+`runtime-checkpoint-result/v1` is internal and runtime-only. It contains immutable
+capture/runtime refs, full job identity, configured roles, policy/config digests,
+source event ordinal/digest, rule identity, event time and provisional limits.
+Capture and evaluation sequences are separate: newly available job metadata may
+justify re-evaluating the same snapshot under a new immutable evaluation ID.
+Unchanged snapshot+metadata pairs are not correlated repeatedly. An incremental
+canonical event-prefix hash detects substitution/reordering across evaluated
+prefixes and final evidence without storing another full JSON copy.
+
+Stable alert identity includes session/host/boot, full job identity, event ordinal
+and digest, rule and pinned policy/config. Checkpoint ID is not the dedup key;
+identical records at distinct ordinals remain distinct observations. No early
+`NO_VIOLATION_OBSERVED`, `ALLOW` or publication authority is produced. Known loss
+and rule-relevant uncertainty remain visible even when another event supports a
+violation.
+
+`EARLY_ALERT` JSON includes its provisional alert and emission timestamp.
+`JOB_FINAL` points to the independent job report. `ALERT_RECONCILED` reports
+`CONFIRMED`, `CORRECTED`, `WITHDRAWN` or `UNRESOLVED` against final validated bytes.
+A missing final object or ambiguous attribution never withdraws/confirms an alert.
+Reconciliation does not rely on the bounded displayed Findings list. Job reports
+retain checkpoint and final references; session summaries retain report refs,
+not duplicate outcome bodies. Operational early failures make the session partial
+without replacing independent final job statuses. Budget/skip limitations alone
+are not fabricated policy violations.
+
+### Concurrent operation
+
+One asynchronous discovery page and one provisional batch may accompany capture.
+The event loop owns session state and serializes output. Correlation is once per
+batch across all admitted targets, not once per job. CI jobs from different
+pipelines keep complete identities, workspaces and refs; static applicability
+continues to use configured exact job names. Processing concurrency remains
+bounded and the isolated Worker remains serialized. CI execution overlap does
+not require concurrent archive parsers.
+
+For practical testing, a Developer triggers reviewed CI workloads only after
+actual `CAPTURE_READY`; a DevOps administrator provisions/restores the reviewed
+runtime units and identities; a DevSecOps operator pins policy and selectors,
+starts `rabiv monitor`, and follows early/final refs and limitations. Config or
+policy changes require a new session. Runtime units in `/run/systemd/system`
+must be restored after VM reboot with ownership/collision checks; retained
+accounts/config/evidence do not prove those units still exist. No resident
+monitor, Runner lifecycle control, policy groups or release activation is added.
