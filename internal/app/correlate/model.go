@@ -132,12 +132,21 @@ func DecodeAndResolve(data []byte, limit int64, targets []build.Context) (Captur
 // for automated sessions. All IDs/epochs remain in the ambiguity index, including
 // ones with missing or different runner claims. Matching is not authentication.
 func DecodeAndResolveOnRunner(data []byte, limit int64, targets []build.Context, runner string) (Capture, Result, error) {
-	if artifact.ValidateID(runner) != nil {
+	return DecodeAndResolveBoundedOnRunner(data, limit, targets, runner, MaxCaptureRecords, MaxDiagnosticRecords)
+}
+
+// DecodeAndResolveBoundedOnRunner admits a smaller processing profile before
+// correlation without rechecking or rescanning the decoded capture envelope.
+func DecodeAndResolveBoundedOnRunner(data []byte, limit int64, targets []build.Context, runner string, maxRecords, maxDiagnostics int) (Capture, Result, error) {
+	if artifact.ValidateID(runner) != nil || maxRecords <= 0 || maxRecords > MaxCaptureRecords || maxDiagnostics <= 0 || maxDiagnostics > MaxDiagnosticRecords {
 		return Capture{}, Result{}, errors.New("invalid expected runner manager")
 	}
 	c, err := DecodeCapture(data, limit)
 	if err != nil {
 		return c, Result{}, err
+	}
+	if len(c.Events) > maxRecords-len(c.Containers) || len(c.Diagnostics) > maxDiagnostics {
+		return c, Result{}, ErrEnvelope
 	}
 	r, err := resolve(c, targets, runner)
 	return c, r, err

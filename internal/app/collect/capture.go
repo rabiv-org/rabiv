@@ -47,6 +47,7 @@ type CaptureConfig struct {
 	MaxBytes                    int64
 	MaxRecords                  int
 	Ready                       func()
+	Checkpoints                 *CheckpointConfig
 }
 type message[T any] struct {
 	value T
@@ -106,7 +107,7 @@ func Capture(parent context.Context, c CaptureConfig, docker Docker, runtime Run
 		snapshot: correlate.Capture{Version: "runtime-capture/v1", CaptureID: c.ID, HostID: c.HostID, BootID: c.BootID, Window: evidence.ObservationWindow{From: start, Until: start}, Containers: []correlate.Container{}, Events: []correlate.Event{}, Gaps: []evidence.Gap{}, Diagnostics: []correlate.Diagnostic{}},
 		counts:   map[string]uint64{}, gaps: map[evidence.GapCode]bool{},
 	}
-	if c.Duration <= 0 || c.Duration > time.Hour || c.InventoryInterval <= 0 || correlate.CheckCaptureLimits(c.MaxBytes, c.MaxRecords) != nil || artifact.ValidateID(c.ID) != nil || s.snapshot.Validate() != nil {
+	if c.Duration <= 0 || c.Duration > time.Hour || c.InventoryInterval <= 0 || correlate.CheckCaptureLimits(c.MaxBytes, c.MaxRecords) != nil || artifact.ValidateID(c.ID) != nil || s.snapshot.Validate() != nil || c.Checkpoints != nil && !c.Checkpoints.valid() {
 		return s.snapshot, errors.New("invalid capture configuration")
 	}
 	budget, err := correlate.NewCaptureBudget(c.HostID, c.BootID, c.MaxBytes, correlate.CaptureReserveBytes)
@@ -130,12 +131,15 @@ func Capture(parent context.Context, c CaptureConfig, docker Docker, runtime Run
 		wg.Wait()
 	})
 	defer shutdown()
+	s.checkpoints = startCheckpoints(ctx, c.Checkpoints, c.Duration)
+	defer s.checkpoints.close()
 	containers := pump(ctx, &wg, lifecycle.Next)
 	events := pump(ctx, &wg, runtime.Next)
 	inventories := make(chan message[[]correlate.Container], 1)
 	s.observe(ctx, docker, containers.records, events.records, inventories, &wg)
 	s.snapshot.Window.Until = time.Now().UTC()
 	shutdown()
+	s.checkpoints.close()
 	s.drain(ctx, docker, containers.records, events.records, inventories)
 	s.recordTerminal(containers.premature, "DOCKER_STREAM_ENDED")
 	s.recordTerminal(events.premature, "TETRAGON_STREAM_ENDED")
@@ -152,33 +156,26 @@ func Capture(parent context.Context, c CaptureConfig, docker Docker, runtime Run
 // captureState is owned by the receiving goroutine. Stream pumps only deliver
 // messages; budgets, readiness and evidence are updated in one place.
 type captureState struct {
-	config   CaptureConfig
-	snapshot correlate.Capture
-	counts   map[string]uint64
-	gaps     map[evidence.GapCode]bool
-	budget   *correlate.CaptureBudget
-	records  int
-	ready    bool
-	limit    bool
+	config      CaptureConfig
+	snapshot    correlate.Capture
+	counts      map[string]uint64
+	gaps        map[evidence.GapCode]bool
+	budget      *correlate.CaptureBudget
+	records     int
+	ready       bool
+	limit       bool
+	revision    uint64
+	checkpoints *checkpointState
 }
 
 // observe serializes evidence updates and permits only one outstanding inventory
 // request. Cancellation and reader joining remain owned by Capture.
-//
-//nolint:gocognit // One select owns evidence updates and the single outstanding inventory request.
 func (s *captureState) observe(ctx context.Context, docker Docker, containers <-chan message[correlate.Container], events <-chan message[correlate.Event], inventories chan message[[]correlate.Container], wg *sync.WaitGroup) {
-	query := func() {
-		wg.Go(func() {
-			v, err := docker.Inventory(ctx)
-			if err == nil || ctx.Err() == nil {
-				inventories <- message[[]correlate.Container]{v, err}
-			}
-		})
-	}
-	query()
+	requestInventory(ctx, docker, inventories, wg)
 	inventoryPending := true
 	ticker := time.NewTicker(s.config.InventoryInterval)
 	defer ticker.Stop()
+	checkpoints := s.checkpoints.ticks()
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
@@ -198,11 +195,24 @@ func (s *captureState) observe(ctx context.Context, docker Docker, containers <-
 			}
 		case <-ticker.C:
 			if !inventoryPending {
-				query()
+				requestInventory(ctx, docker, inventories, wg)
 				inventoryPending = true
 			}
+		case <-checkpoints:
+			s.requestCheckpoint()
+		case err := <-s.checkpoints.results():
+			s.completeCheckpoint(err)
 		}
 	}
+}
+
+func requestInventory(ctx context.Context, docker Docker, inventories chan message[[]correlate.Container], wg *sync.WaitGroup) {
+	wg.Go(func() {
+		v, err := docker.Inventory(ctx)
+		if err == nil || ctx.Err() == nil {
+			inventories <- message[[]correlate.Container]{v, err}
+		}
+	})
 }
 
 // The producers have joined. Drain only already received observations and
@@ -251,6 +261,7 @@ func (s *captureState) recordTerminal(err error, code string) {
 }
 
 func (s *captureState) interrupt(code string) {
+	s.revision++
 	s.snapshot.Interrupted = true
 	s.gaps[evidence.ObservationInterrupted] = true
 	s.counts[code]++
@@ -268,6 +279,7 @@ func (s *captureState) accept(v any, recordReceived bool) bool {
 		return false
 	}
 	s.records++
+	s.revision++
 	return true
 }
 
@@ -340,6 +352,7 @@ func (s *captureState) inventory(m message[[]correlate.Container]) bool {
 	if m.err != nil {
 		s.gaps[evidence.ScopeMetadataUnavailable] = true
 		s.counts["INVENTORY_UNAVAILABLE"]++
+		s.revision++
 		return true
 	}
 	for _, o := range m.value {

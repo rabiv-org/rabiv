@@ -77,6 +77,12 @@ type CaptureBudget struct {
 	epochs               map[budgetEpoch]int64
 }
 
+// Usage returns conservative admission totals without rescanning observations.
+// Bytes include the reserved terminal metadata and a delimiter for every row.
+func (b *CaptureBudget) Usage() (bytes int64, records, diagnostics int) {
+	return b.bytes.used, b.records, b.diagnostics
+}
+
 // NewCaptureBudget reserves terminal metadata during live capture, or the
 // measured header when replaying a decoded snapshot.
 func NewCaptureBudget(host, boot string, limit, reserve int64) (*CaptureBudget, error) {
