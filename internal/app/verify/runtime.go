@@ -28,16 +28,19 @@ type runtimeObservation struct {
 }
 
 type runtimeFacts struct {
-	manifestBuild *build.Context
-	summary       RuntimeSummary
-	events        []runtimeObservation
-	problems      []Problem
-	seen          map[string]bool
-	references    []artifact.ObjectReference
-	observed      bool
-	available     bool
-	scoped        bool
-	candidates    []runtimeObservation
+	manifestBuild  *build.Context
+	summary        RuntimeSummary
+	events         []runtimeObservation
+	problems       []Problem
+	seen           map[string]bool
+	references     []artifact.ObjectReference
+	observed       bool
+	available      bool
+	scoped         bool
+	candidates     []runtimeObservation
+	allEvents      []correlate.AttributedEvent
+	allScopes      []correlate.Scope
+	prefixMismatch bool
 }
 
 func (f *runtimeFacts) problem(status Status, code string, ref *artifact.ObjectReference) {
@@ -101,6 +104,10 @@ func verifyRuntime(ctx context.Context, source acquire.Source, q Request) runtim
 		return f
 	}
 	f.available = true
+	if ctx.Err() == nil && !matchCheckpointPrefixes(ctx, record.Result.Events, q.CheckpointPrefixes) {
+		f.prefixMismatch = true
+		f.problem(AssessmentError, "CHECKPOINT_EVENT_PREFIX_MISMATCH", &m.Payload.Reference)
+	}
 	f.inspect(ctx, record, m, q)
 	return f
 }
@@ -117,6 +124,7 @@ func producerStatus(f *v1.Failure) Status {
 }
 
 func (f *runtimeFacts) inspect(ctx context.Context, record runtimeRecord, m v1.EvidenceManifest, q Request) {
+	f.allEvents, f.allScopes = record.Result.Events, record.Result.Scopes
 	p := m.Payload
 	f.scoped = record.Uncertainty != nil
 	gaps := p.Gaps

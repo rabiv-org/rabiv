@@ -113,6 +113,10 @@ func TestAssessmentWorstCaseEncodingFits(t *testing.T) {
 	for range 64 + 4*ingest.MaxSelectedNames {
 		a.Problems = append(a.Problems, Problem{Domain: "assessment", Status: NoViolationObserved, Code: strings.Repeat("z", 64), Reference: &ref})
 	}
+	index := MaxCheckpointRecords - 1
+	for range MaxCheckpointAlerts {
+		a.Reconciliations = append(a.Reconciliations, AlertReconciliation{AlertID: id, State: "UNRESOLVED", CheckpointRef: ref, FinalRuntimeRef: &ref, EventIndex: &index, ScopeID: id, Code: strings.Repeat("z", 64)})
+	}
 	budget := findingBudget{remaining: MaxFindingBytes}
 	findingBytes := 0
 	for range policy.MaxRules {
