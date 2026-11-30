@@ -147,6 +147,11 @@ func TestCheckpointResultStrictBoundedRoundTrip(t *testing.T) {
 	if _, err = DecodeCheckpointResult(source[ref.ID]); err != nil {
 		t.Fatal(err)
 	}
+	r.Alerts[0].Provisional = false
+	if ValidateCheckpointResult(r) == nil {
+		t.Fatal("early alert claimed finality")
+	}
+	r.Alerts[0].Provisional = true
 	bad := append([]byte(`{"unknown":true,`), source[ref.ID][1:]...)
 	if _, err = DecodeCheckpointResult(bad); err == nil {
 		t.Fatal("unknown field accepted")

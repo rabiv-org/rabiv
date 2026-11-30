@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
@@ -134,10 +135,19 @@ func validArtifactOrigin(raw string) bool {
 }
 
 func (c CaptureConfig) Validate() error {
-	if c.DurationSeconds <= 0 || c.DurationSeconds > 3600 || correlate.CheckCaptureLimits(c.MaxBytes, c.MaxRecords) != nil || c.CheckpointSeconds < 0 {
+	if c.DurationSeconds <= 0 || c.DurationSeconds > 3600 || correlate.CheckCaptureLimits(c.MaxBytes, c.MaxRecords) != nil || c.CheckpointSeconds < 0 || c.CheckpointSeconds > 3600 {
 		return ErrConfig
 	}
 	return nil
+}
+
+// CheckpointInterval caps scheduled work at 24 requests and never schedules a
+// checkpoint more frequently than every five seconds. Zero keeps it disabled.
+func (c CaptureConfig) CheckpointInterval() time.Duration {
+	if c.CheckpointSeconds == 0 {
+		return 0
+	}
+	return time.Duration(max(c.CheckpointSeconds, 5, (c.DurationSeconds+23)/24)) * time.Second
 }
 
 func (l Limits) validate(inflight int) error {

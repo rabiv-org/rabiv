@@ -12,46 +12,58 @@ import (
 	"time"
 
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
+	"github.com/rabiv-org/rabiv/internal/app/collect"
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 	"github.com/rabiv-org/rabiv/internal/app/ingest"
 	"github.com/rabiv-org/rabiv/internal/app/monitor"
+	"github.com/rabiv-org/rabiv/internal/app/verify"
 	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 	"github.com/rabiv-org/rabiv/internal/domain/build"
 	"github.com/rabiv-org/rabiv/internal/domain/policy"
 )
 
+var errRoleInputLimit = errors.New("private role metadata limit")
+
 // Dispatcher holds authorization handles and ownership state for one connection.
 // It does not persist resumable jobs or evaluate evidence as root.
 type Dispatcher struct {
-	mu             sync.Mutex
-	deployment     Deployment
-	config         monitor.Config
-	configBytes    []byte
-	pinned         policy.Pinned
-	manager        roleManager
-	layout         Layout
-	bootstrap      JobLayout
-	state          *State
-	start          time.Time
-	jobs           map[string]*jobState
-	identities     map[build.Identity]string
-	contextBudget  correlate.TargetBudget
-	batchBytes     int
-	reserved       int64
-	opened         bool
-	finished       bool
-	fatal          bool
-	authUsed       bool
-	authBusy       bool
-	captureStarted bool
-	captureBusy    bool
-	captureFailed  bool
-	processingBusy bool
-	processed      bool
-	discoverBusy   bool
-	jobsBusy       int
-	captureRef     *artifact.ObjectReference
-	worker         chan struct{}
+	mu                          sync.Mutex
+	deployment                  Deployment
+	config                      monitor.Config
+	configBytes                 []byte
+	pinned                      policy.Pinned
+	manager                     roleManager
+	layout                      Layout
+	bootstrap                   JobLayout
+	state                       *State
+	start                       time.Time
+	jobs                        map[string]*jobState
+	identities                  map[build.Identity]string
+	contextBudget               correlate.TargetBudget
+	batchBytes                  int
+	reserved                    int64
+	opened                      bool
+	finished                    bool
+	fatal                       bool
+	authUsed                    bool
+	authBusy                    bool
+	captureStarted              bool
+	captureBusy                 bool
+	captureFailed               bool
+	processingBusy              bool
+	processed                   bool
+	discoverBusy                bool
+	jobsBusy                    int
+	captureRef                  *artifact.ObjectReference
+	worker                      chan struct{}
+	checkpoints                 checkpointMailbox
+	checkpointBusy              bool
+	checkpointEvaluated         int
+	checkpointJobRevision       uint64
+	checkpointEvaluatedRevision uint64
+	checkpointAttempts          int
+	checkpointAlerts            []verify.RuntimeAlert
+	checkpointPrefixes          []verify.RuntimePrefix
 }
 
 type jobState struct {
@@ -98,7 +110,7 @@ func (d *Dispatcher) Lifetime() time.Duration {
 }
 
 func (d *Dispatcher) ControlLimits() (int, int) {
-	return d.config.Limits.MaxOperations, d.config.MaxInflight + 2
+	return d.config.Limits.MaxOperations, d.config.MaxInflight + 3
 }
 
 func (d *Dispatcher) Header() InputHeader {
@@ -133,6 +145,8 @@ func (d *Dispatcher) Execute(ctx context.Context, q monitor.Request, notify func
 		r = d.discover(ctx, q.Page)
 	case monitor.ProcessCapture:
 		r = d.processCapture(ctx)
+	case monitor.EvaluateCheckpoint:
+		r = d.evaluateCheckpoint(ctx)
 	case monitor.FetchJob, monitor.ProcessArtifacts, monitor.Finalize, monitor.Assess:
 		r = d.jobOperation(ctx, q)
 	case monitor.FinishSession:
@@ -189,13 +203,20 @@ func (d *Dispatcher) initialize() error {
 }
 
 func initialReservation(c monitor.Config) int64 {
-	return c.Capture.MaxBytes + correlate.MaxEvidenceBytes + int64(c.Limits.MaxOperations)*((3<<20)+8192) + int64(c.Limits.MaxJobs)*(12<<20)
+	reserved := c.Capture.MaxBytes + correlate.MaxEvidenceBytes + int64(c.Limits.MaxOperations)*((3<<20)+8192) + int64(c.Limits.MaxJobs)*(12<<20)
+	if c.Capture.CheckpointSeconds > 0 {
+		reserved += collect.MaxCheckpointWritesBytes
+	}
+	return reserved
 }
 
 func (d *Dispatcher) writeInput(value any) (string, error) {
 	b, err := json.Marshal(value)
-	if err != nil || len(b) > 2<<20 {
+	if err != nil {
 		return "", ErrDeployment
+	}
+	if len(b) > 2<<20 {
+		return "", errors.Join(ErrDeployment, errRoleInputLimit)
 	}
 	base, err := openBase(d.layout.Root, 0755)
 	if err != nil {
@@ -235,7 +256,7 @@ func (d *Dispatcher) Close() error {
 }
 
 func (d *Dispatcher) busyLocked() bool {
-	if d.captureBusy || d.processingBusy || d.discoverBusy || d.authBusy {
+	if d.captureBusy || d.processingBusy || d.discoverBusy || d.authBusy || d.checkpointBusy {
 		return true
 	}
 	for _, j := range d.jobs {

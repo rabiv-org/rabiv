@@ -67,6 +67,7 @@ type CheckpointJobResult struct {
 // RuntimeAlert is an attributed observation under a pinned rule, not a final
 // assessment. EventIndex is the append-only source observation ordinal.
 type RuntimeAlert struct {
+	Provisional  bool                     `json:"provisional"`
 	ID           string                   `json:"id"`
 	SessionID    string                   `json:"session_id"`
 	CheckpointID string                   `json:"checkpoint_id"`
@@ -280,7 +281,7 @@ func (q RuntimeCheckpointRequest) forJob(t CheckpointTarget, record runtimeRecor
 }
 
 func (q RuntimeCheckpointRequest) alert(t CheckpointTarget, rule policy.Rule, f Finding, event correlate.Event) RuntimeAlert {
-	a := RuntimeAlert{SessionID: q.SessionID, CheckpointID: q.CheckpointID, Sequence: q.Sequence, Handle: t.Handle, Build: t.Job.Build.Identity, HostID: q.HostID, BootID: q.BootID, PolicyDigest: q.PolicyDigest, ConfigDigest: q.ConfigDigest, CaptureRef: q.CaptureRef, RuntimeRef: q.RuntimeRef, EventIndex: *f.EventIndex, EventDigest: eventDigest(event), ScopeID: f.ScopeID, RuleID: rule.ID, RuleType: rule.Type, Kind: f.Kind, At: *f.At, Value: f.Value, Port: f.Port, Limitations: slices.Clone(checkpointLimitations)}
+	a := RuntimeAlert{Provisional: true, SessionID: q.SessionID, CheckpointID: q.CheckpointID, Sequence: q.Sequence, Handle: t.Handle, Build: t.Job.Build.Identity, HostID: q.HostID, BootID: q.BootID, PolicyDigest: q.PolicyDigest, ConfigDigest: q.ConfigDigest, CaptureRef: q.CaptureRef, RuntimeRef: q.RuntimeRef, EventIndex: *f.EventIndex, EventDigest: eventDigest(event), ScopeID: f.ScopeID, RuleID: rule.ID, RuleType: rule.Type, Kind: f.Kind, At: *f.At, Value: f.Value, Port: f.Port, Limitations: slices.Clone(checkpointLimitations)}
 	a.ID = alertID(a)
 	return a
 }

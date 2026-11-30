@@ -16,11 +16,13 @@ import (
 )
 
 type roleInvocation struct {
-	Operation      monitor.Operation
-	InputPath      string
-	Layout         Layout
-	Job            JobLayout
-	CredentialPath string
+	Operation        monitor.Operation
+	InputPath        string
+	Layout           Layout
+	Job              JobLayout
+	CredentialPath   string
+	CheckpointVerify bool
+	CheckpointNotice func(CheckpointNotice)
 }
 
 func (d Deployment) roleCommand(i roleInvocation) (string, []string, error) {
@@ -35,6 +37,11 @@ func (d Deployment) roleCommand(i roleInvocation) (string, []string, error) {
 		executable, command = d.Binaries.Collector, "capture-session"
 	case monitor.ProcessCapture:
 		executable, command = d.Binaries.Collector, "process-session"
+	case monitor.EvaluateCheckpoint:
+		executable, command = d.Binaries.Collector, "process-checkpoint"
+		if i.CheckpointVerify {
+			executable, command = d.Binaries.Verifier, "assess-checkpoint"
+		}
 	case monitor.Finalize:
 		executable, command = d.Binaries.Ingestor, "finalize-session"
 	case monitor.Assess:
@@ -53,6 +60,11 @@ func (d Deployment) roleAccess(i roleInvocation) (Principal, []int, []string, er
 	case monitor.StartCapture:
 		return Principal{}, []int{g.CaptureCollector}, []string{l.Capture.Config.RootDir}, nil
 	case monitor.ProcessCapture:
+		return p.Collector, []int{g.FetchCollector, g.CaptureCollector, g.Evidence}, []string{l.Evidence.Config.RootDir}, nil
+	case monitor.EvaluateCheckpoint:
+		if i.CheckpointVerify {
+			return p.Verifier, []int{g.Evidence, g.Artifact, g.Report}, []string{l.Assessment.Config.RootDir}, nil
+		}
 		return p.Collector, []int{g.FetchCollector, g.CaptureCollector, g.Evidence}, []string{l.Evidence.Config.RootDir}, nil
 	case monitor.Finalize:
 		return p.Finalizer, []int{g.FetchFinalizer, g.WorkerFinalizer, g.Artifact}, []string{l.Artifact.Config.RootDir}, nil

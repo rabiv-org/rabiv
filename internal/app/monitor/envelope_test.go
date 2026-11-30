@@ -50,8 +50,21 @@ func TestSessionSummaryEncodingBound(t *testing.T) {
 	for range 128 {
 		s.Excluded = append(s.Excluded, ExcludedJob{Build: id, Reason: "RESOURCE_EXHAUSTED"})
 	}
+	for range MaxSessionCheckpoints {
+		s.Provisional.Reports = append(s.Provisional.Reports, r)
+	}
+	for range 16 {
+		s.Provisional.Codes = append(s.Provisional.Codes, "INVALID_CHECKPOINT_RESULT")
+	}
+	index := verify.MaxCheckpointRecords - 1
+	for range verify.MaxCheckpointAlerts {
+		s.Jobs[0].Reconciliations = append(s.Jobs[0].Reconciliations, verify.AlertReconciliation{AlertID: strings.Repeat("a", 128), State: "UNRESOLVED", CheckpointRef: r, FinalRuntimeRef: &r, EventIndex: &index, ScopeID: strings.Repeat("s", 128), Code: "CHECKPOINT_EVENT_PREFIX_MISMATCH"})
+	}
 	b, err := json.Marshal(s)
 	if err != nil || len(b) > MaxReportBytes {
 		t.Fatalf("summary exceeds stored/consumer envelope: %d %v", len(b), err)
+	}
+	if strings.Contains(string(b), "alert_reconciliations") {
+		t.Fatal("summary duplicated outcomes already retained in referenced job reports")
 	}
 }

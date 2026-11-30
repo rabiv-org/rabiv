@@ -2,9 +2,12 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"os"
+	"strconv"
+	"sync"
 	"time"
 
 	"github.com/rabiv-org/rabiv/internal/adapters/launcher"
@@ -31,6 +34,26 @@ func runCaptureSession(ctx context.Context, args []string, out io.Writer) error 
 	}
 	defer func() { _ = sink.Close() }()
 	o.capture.BootID = boot
+	// READY, checkpoint descriptors and the final ACK share one framed output.
+	locked := &captureOutput{writer: out}
+	out = locked
+	if interval := c.Capture.CheckpointInterval(); interval > 0 {
+		o.capture.Checkpoints = &collect.CheckpointConfig{Interval: interval,
+			Publish: func(ctx context.Context, snapshot collect.Snapshot) error {
+				value := snapshot.Capture
+				value.CaptureID = "checkpoint-" + in.SessionID + "-" + strconv.Itoa(snapshot.Sequence)
+				ref, err := collect.StoreCapture(ctx, sink, value, collect.MaxCheckpointCaptureBytes)
+				if err != nil {
+					return err
+				}
+				return json.NewEncoder(out).Encode(launcher.CheckpointNotice{State: "CHECKPOINT_COMMITTED", Sequence: snapshot.Sequence, Reference: &ref, Window: &value.Window, Events: len(value.Events), Containers: len(value.Containers)})
+			},
+			Completed: func(stats collect.CheckpointStats) {
+				// Failure of this channel is also observed by the terminal ACK.
+				_ = json.NewEncoder(out).Encode(launcher.CheckpointNotice{State: "CHECKPOINT_STATS", Stats: &stats})
+			},
+		}
+	}
 	exportCtx, cancel := context.WithTimeout(ctx, time.Duration(c.Capture.DurationSeconds+45)*time.Second)
 	defer cancel()
 	export, err := tetragon.OpenExport(exportCtx, in.TetraBinary, in.TetragonAddress)
@@ -39,4 +62,24 @@ func runCaptureSession(ctx context.Context, args []string, out io.Writer) error 
 	}
 	captureErr := captureSource(ctx, o, export, sink, out)
 	return errors.Join(captureErr, export.Close())
+}
+
+type captureOutput struct {
+	mu     sync.Mutex
+	writer io.Writer
+	err    error
+}
+
+func (w *captureOutput) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	if w.err != nil {
+		return 0, w.err
+	}
+	n, err := w.writer.Write(p)
+	if err == nil && n != len(p) {
+		err = io.ErrShortWrite
+	}
+	w.err = err
+	return n, err
 }

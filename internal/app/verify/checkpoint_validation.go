@@ -143,7 +143,7 @@ func (r RuntimeCheckpointResult) matchesAlert(a RuntimeAlert) bool {
 func (a RuntimeAlert) Validate() error { return validateAlert(a) }
 
 func validateAlert(a RuntimeAlert) error {
-	if a.ID != alertID(a) || a.Build.Validate() != nil || !checkpointReferences(a.CaptureRef, a.RuntimeRef, a.ConfigDigest, a.PolicyDigest) || a.EventDigest.Validate() != nil {
+	if !a.Provisional || a.ID != alertID(a) || a.Build.Validate() != nil || !checkpointReferences(a.CaptureRef, a.RuntimeRef, a.ConfigDigest, a.PolicyDigest) || a.EventDigest.Validate() != nil {
 		return ErrCheckpoint
 	}
 	if a.Sequence <= 0 || a.Sequence > MaxCheckpointCount || a.EventIndex < 0 || a.EventIndex >= MaxCheckpointRecords || build.ValidateTime(a.At) != nil || !a.RuleType.Runtime() || runtimeKind(a.RuleType) != a.Kind || !slices.Equal(a.Limitations, checkpointLimitations) {

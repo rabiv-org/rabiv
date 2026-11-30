@@ -29,7 +29,34 @@ import (
 // and never connects to Docker, Tetragon or GitLab. A valid control OPEN creates
 // one bounded empty session layout, retained with its ID for owner cleanup.
 func TestVMRestrictedControl(t *testing.T) {
-	if os.Getenv("RABIV_GOAL02_VM") != "approved-dedicated-lab" {
+	d := approvedVMDeployment(t, "RABIV_GOAL02_VM")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A positive allowed request is required both before and after negatives;
+	// service failure cannot masquerade as peer rejection.
+	for _, mode := range []string{"controller", "wrong-uid", "wrong-gid", "invalid-protocol", "controller"} {
+		t.Run(mode, func(t *testing.T) { runPrincipal(t, d, self, mode) })
+	}
+}
+
+// Only control admission is exercised here. Actual checkpoint production,
+// evaluation and OS handoffs require the separately authorized live batch.
+func TestVMCheckpointControl(t *testing.T) {
+	d := approvedVMDeployment(t, "RABIV_GOAL03_VM")
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, mode := range []string{"checkpoint", "invalid-checkpoint", "checkpoint"} {
+		t.Run(mode, func(t *testing.T) { runPrincipal(t, d, self, mode) })
+	}
+}
+
+func approvedVMDeployment(t *testing.T, environment string) launcher.Deployment {
+	t.Helper()
+	if os.Getenv(environment) != "approved-dedicated-lab" {
 		t.Skip("explicit owner-approved Ubuntu VM only")
 	}
 	if os.Geteuid() != 0 {
@@ -43,15 +70,7 @@ func TestVMRestrictedControl(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	self, err := os.Executable()
-	if err != nil {
-		t.Fatal(err)
-	}
-	// A positive allowed request is required both before and after negatives;
-	// service failure cannot masquerade as peer rejection.
-	for _, mode := range []string{"controller", "wrong-uid", "wrong-gid", "invalid-protocol", "controller"} {
-		t.Run(mode, func(t *testing.T) { runPrincipal(t, d, self, mode) })
-	}
+	return d
 }
 
 func runPrincipal(t *testing.T, d launcher.Deployment, self, mode string) {
@@ -96,8 +115,8 @@ func TestVMControlProbeChild(t *testing.T) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
 	defer cancel()
-	if mode == "invalid-protocol" {
-		rejectRawExecution(t, ctx, d.SocketPath)
+	if mode == "invalid-protocol" || mode == "invalid-checkpoint" {
+		rejectRawExecution(t, ctx, d.SocketPath, mode == "invalid-checkpoint")
 		return
 	}
 	c, err := launcher.Dial(ctx, d.SocketPath)
@@ -124,6 +143,9 @@ func TestVMControlProbeChild(t *testing.T) {
 	foreign, err := c.Execute(ctx, monitor.Request{Operation: monitor.Assess, Session: "foreign", Job: "foreign"}, nil)
 	if err != nil || foreign.Code != "INVALID_SESSION" {
 		t.Fatal("foreign binding was not refused", err)
+	}
+	if mode == "checkpoint" {
+		assertCheckpointControl(t, ctx, c, r.Session)
 	}
 	assertControllerDenials(t, d, r.Session)
 	reader, err := input.OpenConfig(r.ReportChannel, false)
@@ -206,7 +228,7 @@ func assertControllerDenials(t *testing.T, d launcher.Deployment, sid string) {
 	}
 }
 
-func rejectRawExecution(t *testing.T, ctx context.Context, path string) {
+func rejectRawExecution(t *testing.T, ctx context.Context, path string, checkpoint bool) {
 	t.Helper()
 	c, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
 	if err != nil {
@@ -219,6 +241,9 @@ func rejectRawExecution(t *testing.T, ctx context.Context, path string) {
 	// Bypass the client-side validator deliberately. The actual helper must
 	// refuse unknown execution fields before running a role.
 	payload := []byte(`{"version":"launcher/v1","id":"reject","operation":"exec","command":"/bin/false"}`)
+	if checkpoint {
+		payload = []byte(`{"version":"launcher/v1","id":"reject","operation":"evaluate_checkpoint","session":"session","reference":"/etc/shadow","checkpoint_verify":true}`)
+	}
 	frame := make([]byte, 4+len(payload))
 	binary.BigEndian.PutUint32(frame, uint32(len(payload)))
 	copy(frame[4:], payload)
@@ -233,5 +258,17 @@ func rejectRawExecution(t *testing.T, ctx context.Context, path string) {
 	var timeout net.Error
 	if errors.As(err, &timeout) && timeout.Timeout() {
 		t.Fatal("timeout is not evidence of protocol rejection")
+	}
+}
+
+func assertCheckpointControl(t *testing.T, ctx context.Context, c *launcher.Client, sid string) {
+	t.Helper()
+	r, err := c.Execute(ctx, monitor.Request{Operation: monitor.EvaluateCheckpoint, Session: sid}, nil)
+	if err != nil || r.State != "COMPLETED" || r.Code != "NOT_READY" || r.Reference != nil {
+		t.Fatalf("checkpoint before capture: %+v %v", r, err)
+	}
+	r, err = c.Execute(ctx, monitor.Request{Operation: monitor.EvaluateCheckpoint, Session: "foreign"}, nil)
+	if err != nil || r.State != "FAILED" || r.Code != "INVALID_SESSION" {
+		t.Fatalf("foreign checkpoint binding accepted: %+v %v", r, err)
 	}
 }

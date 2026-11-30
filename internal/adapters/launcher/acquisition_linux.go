@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"syscall"
@@ -155,17 +156,7 @@ func (d *Dispatcher) register(info acquire.DiscoveredJob) (monitor.RegisteredJob
 		return r, monitor.ErrRequest
 	}
 	if handle := d.identities[info.Build.Identity]; handle != "" {
-		j := d.jobs[handle]
-		if j.info.Build.Consistent(info.Build) {
-			next := d.contextBudget
-			if next.Replace(j.info.Build, info.Build) != nil {
-				return r, ErrResource
-			}
-			d.contextBudget = next
-		}
-		j.refresh(info, d.config)
-		r.Handle, r.Metadata, r.Binding = handle, j.info, j.binding
-		return r, nil
+		return d.refreshRegistered(handle, info)
 	}
 	if info.FinishedAt != nil && info.FinishedAt.Before(d.start) {
 		r.Binding = "EXCLUDED_WINDOW"
@@ -192,6 +183,7 @@ func (d *Dispatcher) register(info acquire.DiscoveredJob) (monitor.RegisteredJob
 		j.note("UNRESOLVED_RUNNER")
 	}
 	d.jobs[l.ID] = j
+	d.checkpointJobRevision++
 	d.identities[info.Build.Identity] = l.ID
 	d.contextBudget, d.reserved = admission.targets, d.reserved+admission.storage
 	d.batchBytes = admission.batchBytes
@@ -200,6 +192,23 @@ func (d *Dispatcher) register(info acquire.DiscoveredJob) (monitor.RegisteredJob
 	}
 	r.Handle = l.ID
 	return r, nil
+}
+
+func (d *Dispatcher) refreshRegistered(handle string, info acquire.DiscoveredJob) (monitor.RegisteredJob, error) {
+	j := d.jobs[handle]
+	if j.info.Build.Consistent(info.Build) {
+		next := d.contextBudget
+		if next.Replace(j.info.Build, info.Build) != nil {
+			return monitor.RegisteredJob{Metadata: info}, ErrResource
+		}
+		d.contextBudget = next
+	}
+	previous, binding := j.info, j.binding
+	j.refresh(info, d.config)
+	if binding != j.binding || !reflect.DeepEqual(previous, j.info) {
+		d.checkpointJobRevision++
+	}
+	return monitor.RegisteredJob{Handle: handle, Metadata: j.info, Binding: j.binding}, nil
 }
 
 func runnerBinding(j acquire.DiscoveredJob, c monitor.Config) string {
@@ -287,7 +296,7 @@ func (d *Dispatcher) capture(ctx context.Context, notify func(monitor.Reply)) mo
 	defer func() { d.mu.Lock(); d.captureBusy = false; d.mu.Unlock() }()
 	id := "capture-" + d.layout.ID
 	in := CaptureInput{InputHeader: d.Header(), ID: id, OutputChannel: d.layout.Capture.Path, DockerSocket: d.deployment.DockerSocket, TetraBinary: d.deployment.Binaries.Tetra, TetragonAddress: d.deployment.TetragonAddress, BootID: d.manager.bootID}
-	b, runErr := d.invoke(ctx, roleInvocation{Operation: monitor.StartCapture}, in, notify)
+	b, runErr := d.invoke(ctx, roleInvocation{Operation: monitor.StartCapture, CheckpointNotice: func(n CheckpointNotice) { d.checkpoints.register(d.layout.ID, n) }}, in, notify)
 	var ref artifact.ObjectReference
 	if jsoninput.Decode(b, &ref, true) != nil || ref.Validate() != nil || ref.ID != id {
 		d.mu.Lock()
@@ -300,6 +309,8 @@ func (d *Dispatcher) capture(ctx context.Context, notify func(monitor.Reply)) mo
 	d.captureRef = &ref
 	d.mu.Unlock()
 	r := monitor.Reply{State: "COMPLETED", Reference: &ref}
+	_, stats, _ := d.checkpoints.snapshot()
+	r.Checkpoints = &stats
 	if runErr != nil {
 		d.mu.Lock()
 		d.captureFailed = true
