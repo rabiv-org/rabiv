@@ -19,10 +19,10 @@ import (
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 )
 
-// Unavailable proc metadata disables host exclusion; it never fabricates a
-// namespace from a constant or assumes this service's namespace is the host's.
-func hostPIDNamespace() uint32 {
-	link, err := os.Readlink("/proc/1/ns/pid")
+// This is only the role's own namespace, never a host-identity assertion.
+// Exclusion additionally requires the trusted launcher's bound witness.
+func selfPIDNamespace(readlink func(string) (string, error)) uint32 {
+	link, err := readlink("/proc/self/ns/pid")
 	if err != nil {
 		return 0
 	}

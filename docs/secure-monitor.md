@@ -273,11 +273,23 @@ administrators may enable Tetragon `enable-process-ns=true`. RABIV does not enab
 or restart the sensor. Host/shared PID modes, privileged jobs, host control-socket
 access and capabilities permitting entry into the host namespace are outside this
 exclusion profile; administrators must verify the Runner configuration first.
+This is an **administrator-verified deployment prerequisite**, not an enforced
+product guard: RABIV does not audit Runner configuration or every container's
+PidMode/capabilities. The product enforces the namespace/binding and uncertainty
+checks below; it cannot turn an unsupported Runner isolation profile into a safe
+one. Recheck the prerequisite after relevant Runner/Docker configuration changes.
 
-Automated Capture reads `/proc/1/ns/pid` after role/channel and boot checks. It
-records the nonzero inode as `host_pid_namespace`; an unavailable or malformed
-link leaves it absent and disables exclusion. It never substitutes its own PID
-namespace or a constant. Normalized events retain native `process.ns.pid` as
+The trusted launcher reads its own `/proc/self/ns/pid` inode during bootstrap
+and pins it with the actual boot identity. It must run in the host PID namespace;
+that is also an administrator-verified deployment prerequisite. The launcher binds
+the witness to the configured host and session/capture identity in the existing
+root-owned `CaptureInput`; the Controller cannot supply or override it. After
+role/channel, pinned-config and actual-boot checks, automated Capture reads its
+own `/proc/self/ns/pid` and accepts the witness only if the inode and all identity
+bindings match. Missing, unreadable or conflicting metadata leaves
+`host_pid_namespace` absent and disables exclusion, without failing capture.
+A readable self namespace alone is never host authority; neither role reads
+PID 1 or invents a namespace constant. Normalized events retain native `process.ns.pid` as
 `pid_namespace` (`inum`, `is_host`), without arguments or environment. Missing
 native `is_host` is the protobuf false default, not evidence of host execution.
 
@@ -305,16 +317,75 @@ For namespace-bearing records, prefix hashing also pins the host/boot witness
 namespace metadata between early and final evidence fails prefix verification.
 Legacy records without this context keep their hash and conservative behavior.
 Old captures cannot be retroactively classified using a later `/proc` witness.
-Upgrade automated Capture, batch Collector and Verifier together: old strict
-decoders reject the new optional internal fields. Public v1 contracts are unchanged.
+Upgrade the trusted launcher, automated Capture, batch Collector and Verifier
+together: old strict decoders reject the new optional internal fields. The private
+role input adds only an optional bound witness, not a new privileged operation.
+Public v1 contracts are unchanged.
 
 Namespace fields consume the existing incremental capture byte budget. The
 maximum context header still fits its reserved 1024 bytes and the capture header
 fits its existing 4096-byte reserve, as checked against Go encoding. All M05 and
 checkpoint ceilings/defaults are unchanged; these are not peak-RSS guarantees.
-The production role's ability to read the host witness and the resulting normal
-CI assessment require separately authorized live re-verification; canary and local
+The production launcher-to-Capture witness path and the resulting normal CI
+assessment require separately authorized target re-verification; canary and local
 regression results alone do not satisfy A01.
+
+Target verification of source `2b044b4`'s Capture security profile on Ubuntu 24.04
+with systemd 255 found `/proc/1/ns/pid` inaccessible (`EACCES`) with empty
+capabilities, while `/proc/self/ns/pid` remained readable. Thus that revision
+disables exclusion on that target. A root canary
+outside the role profile is not evidence that this production read succeeds.
+No capability or profile relaxation is justified by the namespace feature.
+The corrected path above preserves all role profiles and capabilities. Local
+regressions exercise PID-1 denial, witness transport, self confirmation and
+identity substitution. They do not establish actual enforcement by the target
+Launcher/Capture profiles; **A01 remains pending target verification**.
+
+### Minimal owner-operated re-verification (pending authorization)
+
+Do not start live jobs until the corrected witness path passes under the actual
+Launcher and Capture profiles. Deploy only reviewed affected binaries, retain
+existing identity/channel ownership, and restore previously reviewed runtime units
+after reboot if necessary. Independently confirm active sensor families; the last
+PIDNS probe had no loaded file/TCP policy, so historical hook results do not prove
+current availability. Restoring an existing reviewed policy needs authorization.
+
+After those prerequisites and the lab/config/policy changes are approved, use two
+bounded 180-second sessions on the existing two-slot Runner, with three jobs total:
+
+| Requirement | Minimal observation |
+| --- | --- |
+| A01 | Session 1: normal manual build using the existing complete, explicitly unauthenticated lab claim. Add only the observed normal `/bin/mkdir` and `/bin/touch` paths to the reviewed allowlist. Require matching job/scopes/object digests and a no-violation assessment only if relevant evidence permits it; retain UNKNOWN coverage. |
+| A06 | In the same session, run the already reviewed incomplete-profile recipe with a correct subject digest and empty predicate. Expect `provenance.require` to recognize availability and `provenance.require_complete` to report incomplete supported profile. Reuse accepted real missing-provenance evidence for unchanged ingestion/verification paths. |
+| A14 | Session 2: rerun the normal recipe under a newly pinned policy that additionally denies `/bin/busybox`, while still allowing it. Expect a correctly attributed process violation, with no allow overriding deny. Change only the reviewed bounded subject selector to an equivalent selection and confirm the resolved bytes/digests. No Go edits or broader TCP target. |
+| A11 | Reuse accepted lifecycle/isolation evidence only for unchanged paths. Record owner-confirmed token types; never infer type from token text. Test only any missing token-type path with separately approved credentials, or report the exact outstanding limitation. |
+| Measurements | During these same sessions record event-to-alert timestamps, wall time, checkpoint attempts/commits/skips, actual distinct object bytes and resource readings. Collect `CPUUsageNSec`, cgroup memory peak, and `/proc/<pid>/status` VmHWM while reviewed role units exist. Cgroup memory peak is not peak RSS; missing short-role samples remain unverified. Record measured workload size and do not claim production-envelope RSS from a small lab run. |
+
+Use the public CLI via the existing nonroot service, not internal role commands:
+
+```sh
+sudo systemctl start rabiv-launcher.socket
+/usr/local/bin/rabiv policy validate --file /etc/rabiv/policy.json
+sudo /usr/local/bin/rabiv auth configure
+sudo /usr/local/bin/rabiv auth check
+sudo systemctl start rabiv-monitor.service
+sudo journalctl -fu rabiv-monitor.service
+```
+
+Configure once in a native TTY with a dedicated short-lived reader token. With
+owner approval, retain only its root-private systemd-encrypted ciphertext across
+the testing window; use `auth check`, not repeated entry. Do not remove it after
+each session. At the end of the approved window, wait for owned roles to finish,
+run `sudo /usr/local/bin/rabiv auth remove`, and revoke the token in GitLab.
+
+Before each monitor start prepare only the intended manual jobs. Play only after
+actual `CAPTURE_READY` (within the reviewed 30-second window). Policy/config must
+stay pinned throughout the session. Read committed summaries/job reports even
+after a nonzero monitor exit; distinguish independent assessments from incomplete
+discovery. Preserve initial failures, perform owned session cleanup, and keep the
+deployment quiescent. Reuse accepted three-job overlap and unchanged security-path
+evidence with their original revisions; do not repeat A09 or a full VM suite just
+because a commit changed. This procedure is proposed, not executed acceptance.
 
 
 ## Accumulated checkpoints and early alerts

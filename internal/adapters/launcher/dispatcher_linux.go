@@ -100,7 +100,7 @@ func NewDispatcher(d Deployment) (*Dispatcher, error) {
 	if artifact.ValidateID(id) != nil {
 		return nil, ErrDeployment
 	}
-	return &Dispatcher{deployment: d, config: c, configBytes: raw, pinned: p, manager: roleManager{deployment: d, config: c, bootID: id}, jobs: map[string]*jobState{}, identities: map[build.Identity]string{}, worker: make(chan struct{}, 1)}, nil
+	return &Dispatcher{deployment: d, config: c, configBytes: raw, pinned: p, manager: roleManager{deployment: d, config: c, bootID: id, hostPIDNamespace: launcherPIDNamespace(syscall.Stat)}, jobs: map[string]*jobState{}, identities: map[build.Identity]string{}, worker: make(chan struct{}, 1)}, nil
 }
 
 func (d *Dispatcher) Lifetime() time.Duration {

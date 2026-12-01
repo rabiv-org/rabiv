@@ -18,9 +18,10 @@ import (
 var ErrRole = errors.New("restricted role operation failed")
 
 type roleManager struct {
-	deployment Deployment
-	config     monitor.Config
-	bootID     string
+	deployment       Deployment
+	config           monitor.Config
+	bootID           string
+	hostPIDNamespace uint32
 }
 
 type unitReceipt struct {

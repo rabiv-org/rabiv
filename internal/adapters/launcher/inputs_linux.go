@@ -3,6 +3,7 @@ package launcher
 import (
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
 	"github.com/rabiv-org/rabiv/internal/app/collect"
+	"github.com/rabiv-org/rabiv/internal/app/correlate"
 	"github.com/rabiv-org/rabiv/internal/app/ingest"
 	"github.com/rabiv-org/rabiv/internal/app/monitor"
 	"github.com/rabiv-org/rabiv/internal/app/verify"
@@ -41,12 +42,13 @@ func ReadRoleInput(args []string, out any) error {
 
 type CaptureInput struct {
 	InputHeader
-	ID              string `json:"id"`
-	OutputChannel   string `json:"output_channel"`
-	DockerSocket    string `json:"docker_socket"`
-	TetraBinary     string `json:"tetra_binary"`
-	TetragonAddress string `json:"tetragon_address"`
-	BootID          string `json:"boot_id"`
+	HostPIDNamespace correlate.HostPIDNamespace `json:"host_pid_namespace,omitzero"`
+	ID               string                     `json:"id"`
+	OutputChannel    string                     `json:"output_channel"`
+	DockerSocket     string                     `json:"docker_socket"`
+	TetraBinary      string                     `json:"tetra_binary"`
+	TetragonAddress  string                     `json:"tetragon_address"`
+	BootID           string                     `json:"boot_id"`
 }
 
 type MetadataTarget struct {

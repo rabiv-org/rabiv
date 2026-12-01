@@ -294,11 +294,10 @@ func (d *Dispatcher) capture(ctx context.Context, notify func(monitor.Reply)) mo
 	d.captureStarted, d.captureBusy = true, true
 	d.mu.Unlock()
 	defer func() { d.mu.Lock(); d.captureBusy = false; d.mu.Unlock() }()
-	id := "capture-" + d.layout.ID
-	in := CaptureInput{InputHeader: d.Header(), ID: id, OutputChannel: d.layout.Capture.Path, DockerSocket: d.deployment.DockerSocket, TetraBinary: d.deployment.Binaries.Tetra, TetragonAddress: d.deployment.TetragonAddress, BootID: d.manager.bootID}
+	in := d.captureInput()
 	b, runErr := d.invoke(ctx, roleInvocation{Operation: monitor.StartCapture, CheckpointNotice: func(n CheckpointNotice) { d.checkpoints.register(d.layout.ID, n) }}, in, notify)
 	var ref artifact.ObjectReference
-	if jsoninput.Decode(b, &ref, true) != nil || ref.Validate() != nil || ref.ID != id {
+	if jsoninput.Decode(b, &ref, true) != nil || ref.Validate() != nil || ref.ID != in.ID {
 		d.mu.Lock()
 		d.captureFailed = true
 		d.noteRuntimeFailure()
