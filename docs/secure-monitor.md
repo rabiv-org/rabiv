@@ -298,9 +298,15 @@ identity. Verifier checks it against the expected session/capture and host/boot,
 after exact-byte reads. Only an otherwise unattributed native `process_exec`
 with a nonzero PID/ExecID, no container ID, explicit host indicator and matching
 inode may be excluded from process-rule candidates. Existing process-index
-conflicts, container-associated ExecIDs and linked parent/child identities veto
-exclusion. Host namespace **with a Docker ID** never overrides a positive,
-unresolved or ambiguous container/epoch binding. File/TCP candidates and source
+conflicts, direct container claims on the same ExecID (including exit records),
+non-host exec variants and direct/contradictory parent identities veto exclusion.
+A container child does not assign its execution scope to its host parent or
+siblings. Those child/sibling-only relationships permit exclusion only when the
+candidate independently meets the complete host predicate and has no direct
+claim or conflicting identity. Indexing still uses the full capture, including
+records outside the target job window. No executable-name allowlist or inherited
+container role is used for this classification. Host namespace **with a Docker
+ID** never overrides a positive, unresolved or ambiguous container/epoch binding. File/TCP candidates and source
 loss are not excluded by this guard.
 
 All observations, attribution, diagnostics and shared gaps remain in the objects
@@ -336,10 +342,14 @@ capabilities, while `/proc/self/ns/pid` remained readable. Thus that revision
 disables exclusion on that target. A root canary
 outside the role profile is not evidence that this production read succeeds.
 No capability or profile relaxation is justified by the namespace feature.
-The corrected path above preserves all role profiles and capabilities. Local
-regressions exercise PID-1 denial, witness transport, self confirmation and
-identity substitution. They do not establish actual enforcement by the target
-Launcher/Capture profiles; **A01 remains pending target verification**.
+The launcher-to-Capture correction in `9370241` was subsequently verified on the
+target through a committed checkpoint before the normal job was played, with
+empty Capture capabilities and unchanged protections. Its final assessment was
+still INCONCLUSIVE: seven host shim and 21 host runc execs were retained by the
+then-current child/sibling veto. The revised classification above has local
+regressions derived from those recorded relationships, with synthetic identities
+and timestamps; it has not been deployed or live-verified. Historical reports
+remain unchanged. **The A01 positive case remains pending target verification.**
 
 ### Minimal owner-operated re-verification (pending authorization)
 

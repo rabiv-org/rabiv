@@ -96,7 +96,7 @@ func TestHostNamespaceGuardRemainsConservative(t *testing.T) {
 		{"positive_binding_wins", func(c *correlate.Capture) { c.Events[1].ContainerID = c.Containers[0].ID }, Violation},
 		{"bound_exec_identity", func(c *correlate.Capture) { c.Events[1].ExecID = c.Events[0].ExecID }, Inconclusive},
 		{"bound_parent_identity", func(c *correlate.Capture) { c.Events[1].ParentExecID = c.Events[0].ExecID }, Inconclusive},
-		{"bound_child_identity", func(c *correlate.Capture) { c.Events[0].ParentExecID = c.Events[1].ExecID }, Inconclusive},
+		{"child_only_linkage", func(c *correlate.Capture) { c.Events[0].ParentExecID = c.Events[1].ExecID }, NoViolationObserved},
 		{"conflicting_duplicate_namespace", func(c *correlate.Capture) {
 			e := c.Events[1]
 			e.PIDNamespace = correlate.PIDNamespace{}
@@ -148,6 +148,8 @@ func TestHostNamespaceGuardRemainsConservative(t *testing.T) {
 				code = "NO_ELIGIBLE_RUNTIME_OBSERVATION"
 			case "positive_binding_wins":
 				code = "RUNTIME_RULE_VIOLATED"
+			case "child_only_linkage":
+				code = "HOST_EXECUTION_OUT_OF_SCOPE"
 			}
 			if !slices.Contains(a.Rules[0].Reasons, code) {
 				t.Fatalf("case passed for an unrelated reason: want=%s rules=%+v", code, a.Rules)

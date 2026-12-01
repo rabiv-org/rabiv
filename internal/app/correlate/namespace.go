@@ -29,27 +29,29 @@ func (n HostPIDNamespace) matches(host, boot string) bool {
 
 // UnattributedHostExecutions does not change correlation. Under the supported
 // private-PID Docker profile it identifies only otherwise unbound host execs.
-// Any container claim, process conflict or linked container identity vetoes
-// exclusion. In particular, host-namespace runc stages can have Docker IDs.
+// Direct container claims, conflicting identities and non-host exec variants
+// veto exclusion. A container child does not bind its host parent or siblings.
+// Host namespace does not override a process's own Docker ID.
 func UnattributedHostExecutions(events []AttributedEvent, inum uint32) map[string]bool {
 	if inum == 0 {
 		return nil
 	}
 	processes, conflicts := processIndex(events)
-	linked := map[string]bool{}
+	bound := map[string]bool{}
 	for _, a := range events {
 		e := a.Event
 		if e.ContainerID != "" {
-			linked[e.ExecID], linked[e.ParentExecID] = true, true
+			bound[e.ExecID] = true
 		}
 		if e.Kind == ProcessExec && !hostExec(a, inum) {
-			linked[e.ExecID] = true
+			bound[e.ExecID] = true
 		}
 	}
 	result := map[string]bool{}
 	for id, index := range processes {
 		a := events[index]
-		if !conflicts[id] && !linked[id] && (a.Event.ParentExecID == "" || !linked[a.Event.ParentExecID]) && hostExec(a, inum) {
+		parent := a.Event.ParentExecID
+		if !conflicts[id] && !bound[id] && (parent == "" || !bound[parent] && !conflicts[parent]) && hostExec(a, inum) {
 			result[id] = true
 		}
 	}
