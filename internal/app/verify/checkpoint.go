@@ -132,7 +132,7 @@ func EvaluateRuntimeCheckpoint(ctx context.Context, source acquire.Source, q Run
 	if q.PreviousPrefix != nil {
 		counts = append(counts, q.PreviousPrefix.Count)
 	}
-	prefixes, err := runtimePrefixes(ctx, record.Result.Events, counts)
+	prefixes, err := runtimePrefixes(ctx, record, counts)
 	if err != nil || q.PreviousPrefix != nil && prefixes[q.PreviousPrefix.Count] != q.PreviousPrefix.Digest {
 		return result, ErrCheckpoint
 	}
@@ -231,6 +231,9 @@ func (a *checkpointAlerts) add(row RuntimeAlert) {
 
 func (q RuntimeCheckpointRequest) bind(record runtimeRecord) bool {
 	u := record.Uncertainty
+	if !record.bindHostPIDNamespace(q.HostID, q.BootID, q.SessionID, true) {
+		return false
+	}
 	if record.CaptureRef != q.CaptureRef || u == nil || !u.Window.From.Equal(q.Window.From) || !u.Window.Until.Equal(q.Window.Until) || len(u.Jobs) != len(q.Targets) || len(record.Result.Events) > MaxCheckpointRecords {
 		return false
 	}

@@ -16,6 +16,9 @@ func evaluateRuntime(ctx context.Context, rule policy.Rule, f runtimeFacts, q Re
 	for _, p := range f.problems {
 		r.note(p.Status, p.Code)
 	}
+	if f.hostExcluded && runtimeKind(rule.Type) == correlate.ProcessExec {
+		r.note(NoViolationObserved, "HOST_EXECUTION_OUT_OF_SCOPE")
+	}
 	if !f.available || !f.observed {
 		r.note(Inconclusive, "RUNTIME_OBSERVATION_UNAVAILABLE")
 		return r

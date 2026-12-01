@@ -17,7 +17,7 @@ func MetadataGap(code evidence.GapCode) bool {
 // producer's classification or establish that omitted metadata was irrelevant.
 func (u UncertaintyContext) Validate(r Result) error {
 	bad := errors.New("invalid runtime uncertainty context")
-	if u.Window.Validate() != nil || u.CaptureGaps == nil || u.Jobs == nil || len(u.CaptureGaps) > 5 || len(u.Jobs) == 0 || len(u.Jobs) > 1024 {
+	if !u.HostPIDNamespace.valid() || u.Window.Validate() != nil || u.CaptureGaps == nil || u.Jobs == nil || len(u.CaptureGaps) > 5 || len(u.Jobs) == 0 || len(u.Jobs) > 1024 {
 		return bad
 	}
 	if !validCaptureGaps(u.CaptureGaps, r.Gaps) {
@@ -32,7 +32,7 @@ func (u UncertaintyContext) Validate(r Result) error {
 		jobs[j.Build] = true
 	}
 	for _, s := range r.Scopes {
-		if !jobs[s.Build] {
+		if !jobs[s.Build] || !u.HostPIDNamespace.matches(s.Execution.HostID, s.Execution.BootID) {
 			return bad
 		}
 	}

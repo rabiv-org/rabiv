@@ -266,6 +266,56 @@ the total evidence upper bound is 1,058,655,952 bytes, below the unchanged 1 GiB
 ceiling. Capture defaults, weighted scope admission and manifest limits do not
 change; scope-budget exhaustion can still occur under default capture settings.
 
+### Optional host PID namespace witness
+
+For the supported **private-PID, nonprivileged Docker Executor** deployment,
+administrators may enable Tetragon `enable-process-ns=true`. RABIV does not enable
+or restart the sensor. Host/shared PID modes, privileged jobs, host control-socket
+access and capabilities permitting entry into the host namespace are outside this
+exclusion profile; administrators must verify the Runner configuration first.
+
+Automated Capture reads `/proc/1/ns/pid` after role/channel and boot checks. It
+records the nonzero inode as `host_pid_namespace`; an unavailable or malformed
+link leaves it absent and disables exclusion. It never substitutes its own PID
+namespace or a constant. Normalized events retain native `process.ns.pid` as
+`pid_namespace` (`inum`, `is_host`), without arguments or environment. Missing
+native `is_host` is the protobuf false default, not evidence of host execution.
+
+The internal v2 uncertainty context binds this witness to host, boot and capture
+identity. Verifier checks it against the expected session/capture and host/boot,
+after exact-byte reads. Only an otherwise unattributed native `process_exec`
+with a nonzero PID/ExecID, no container ID, explicit host indicator and matching
+inode may be excluded from process-rule candidates. Existing process-index
+conflicts, container-associated ExecIDs and linked parent/child identities veto
+exclusion. Host namespace **with a Docker ID** never overrides a positive,
+unresolved or ambiguous container/epoch binding. File/TCP candidates and source
+loss are not excluded by this guard.
+
+All observations, attribution, diagnostics and shared gaps remain in the objects
+and reports. `HOST_EXECUTION_OUT_OF_SCOPE` explains excluded process candidates;
+they never count as adequate job observations. Relevant uncertainty and confirmed
+violations retain their precedence. This is a producer consistency claim under
+the supported isolation profile, not authenticated telemetry, complete coverage,
+or a universal classifier of Docker lifecycle activity. PIDNS-01 observed runtime
+stages with both host PID namespace and Docker IDs. No cgroup tracking is added.
+
+Capture checkpoints freeze the namespace values with accumulated observations.
+For namespace-bearing records, prefix hashing also pins the host/boot witness
+(excluding the per-snapshot object ID); changing/removing it or changing event
+namespace metadata between early and final evidence fails prefix verification.
+Legacy records without this context keep their hash and conservative behavior.
+Old captures cannot be retroactively classified using a later `/proc` witness.
+Upgrade automated Capture, batch Collector and Verifier together: old strict
+decoders reject the new optional internal fields. Public v1 contracts are unchanged.
+
+Namespace fields consume the existing incremental capture byte budget. The
+maximum context header still fits its reserved 1024 bytes and the capture header
+fits its existing 4096-byte reserve, as checked against Go encoding. All M05 and
+checkpoint ceilings/defaults are unchanged; these are not peak-RSS guarantees.
+The production role's ability to read the host witness and the resulting normal
+CI assessment require separately authorized live re-verification; canary and local
+regression results alone do not satisfy A01.
+
 
 ## Accumulated checkpoints and early alerts
 

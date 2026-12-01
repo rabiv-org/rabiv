@@ -21,8 +21,8 @@ const (
 	MaxTargetBytes       int64 = 1 << 20
 	MaxManifestBytes     int64 = 1 << 20
 	MaxEvidenceBytes           = acquire.MaxObjectBytes
-	// Capture's terminal metadata needs at most 1354 bytes today. Reserving
-	// 4096 keeps interruption/loss reports possible after the last admission.
+	// Reserve the bounded header (including the optional host namespace) and
+	// terminal interruption/loss reports after the last record admission.
 	CaptureReserveBytes int64 = 4096
 	// A selected build is written once; all potential epochs share the rest.
 	ScopeBudgetBytes int64 = MaxManifestBytes - MaxContextBytes - 2048

@@ -115,6 +115,7 @@ func TestUncertaintyEncodingDeterministicAndBounded(t *testing.T) {
 	}
 	at := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 	u := UncertaintyContext{Window: evidence.ObservationWindow{From: at, Until: at}, CaptureGaps: []evidence.Gap{}, Jobs: []JobUncertainty{}}
+	u.HostPIDNamespace = HostPIDNamespace{Inum: ^uint32(0), HostID: strings.Repeat("h", 128), BootID: strings.Repeat("b", 128), CaptureID: strings.Repeat("c", 128)}
 	for _, code := range []evidence.GapCode{evidence.TruncatedRecord, evidence.UnresolvedScope, evidence.AmbiguousScope, evidence.ScopeMetadataUnavailable, evidence.ObservationInterrupted} {
 		u.CaptureGaps = append(u.CaptureGaps, evidence.Gap{Code: code})
 	}

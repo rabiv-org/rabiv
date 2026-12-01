@@ -81,8 +81,8 @@ func produceRuntime(ctx context.Context, source acquire.Source, sink acquire.Sin
 		if err != nil {
 			return c, r, shared, err
 		}
-		if c.HostID != q.HostID || c.BootID != q.BootID {
-			return c, r, shared, errors.New("capture host or boot binding mismatch")
+		if !q.captureMatches(c) {
+			return c, r, shared, errors.New("capture identity, host or boot binding mismatch")
 		}
 		uncertainty := correlate.DescribeUncertainty(c, complete, q.RunnerSystemID)
 		if err := uncertainty.Validate(r); err != nil {
@@ -96,6 +96,10 @@ func produceRuntime(ctx context.Context, source acquire.Source, sink acquire.Sin
 		}
 	}
 	return c, r, shared, nil
+}
+
+func (q BatchRequest) captureMatches(c correlate.Capture) bool {
+	return c.CaptureID == q.Capture.ID && c.HostID == q.HostID && c.BootID == q.BootID
 }
 
 func validateTargets(targets []Target, id string, at time.Time) ([]build.Context, error) {

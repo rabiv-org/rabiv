@@ -34,6 +34,7 @@ func runCaptureSession(ctx context.Context, args []string, out io.Writer) error 
 	}
 	defer func() { _ = sink.Close() }()
 	o.capture.BootID = boot
+	o.capture.HostPIDNamespace = hostPIDNamespace()
 	// READY, checkpoint descriptors and the final ACK share one framed output.
 	locked := &captureOutput{writer: out}
 	out = locked

@@ -41,6 +41,8 @@ type runtimeFacts struct {
 	allEvents      []correlate.AttributedEvent
 	allScopes      []correlate.Scope
 	prefixMismatch bool
+	hostExecutions map[string]bool
+	hostExcluded   bool
 }
 
 func (f *runtimeFacts) problem(status Status, code string, ref *artifact.ObjectReference) {
@@ -104,7 +106,7 @@ func verifyRuntime(ctx context.Context, source acquire.Source, q Request) runtim
 		return f
 	}
 	f.available = true
-	if ctx.Err() == nil && !matchCheckpointPrefixes(ctx, record.Result.Events, q.CheckpointPrefixes) {
+	if ctx.Err() == nil && !matchCheckpointPrefixes(ctx, record, q.CheckpointPrefixes) {
 		f.prefixMismatch = true
 		f.available = false
 		f.problem(AssessmentError, "CHECKPOINT_EVENT_PREFIX_MISMATCH", &m.Payload.Reference)
@@ -128,6 +130,9 @@ func (f *runtimeFacts) inspect(ctx context.Context, record runtimeRecord, m v1.E
 	f.allEvents, f.allScopes = record.Result.Events, record.Result.Scopes
 	p := m.Payload
 	f.scoped = record.Uncertainty != nil
+	if f.scoped {
+		f.hostExecutions = correlate.UnattributedHostExecutions(record.Result.Events, record.Uncertainty.HostPIDNamespace.Inum)
+	}
 	gaps := p.Gaps
 	if f.scoped {
 		gaps = record.Uncertainty.GapsFor(q.Build.Identity, q.Roles)
@@ -229,6 +234,10 @@ func (f *runtimeFacts) unresolved(observation runtimeObservation, q Request) {
 	}
 	at := observation.row.Event.At
 	if !outsideWindow(at, q.JobWindow) && !outsideWindow(at, f.summary.Window) {
+		if observation.row.Event.Kind == correlate.ProcessExec && f.hostExecutions[observation.row.Event.ExecID] {
+			f.hostExcluded = true
+			return
+		}
 		f.candidates = append(f.candidates, observation)
 	}
 }

@@ -44,20 +44,21 @@ const (
 // Event excludes process arguments, environment, credentials and payload bytes.
 // ExecID is the source's process identity; PID alone is never a correlation key.
 type Event struct {
-	Kind               EventKind `json:"kind"`
-	NativeKind         string    `json:"native_kind,omitempty"`
-	LossCount          *uint64   `json:"loss_count,omitempty"`
-	At                 time.Time `json:"at"`
-	Source             string    `json:"source"`
-	ContainerID        string    `json:"container_id,omitempty"`
-	ExecID             string    `json:"exec_id,omitempty"`
-	ParentExecID       string    `json:"parent_exec_id,omitempty"`
-	PID                uint32    `json:"pid,omitempty"`
-	Binary             string    `json:"binary,omitempty"`
-	FilePath           string    `json:"file_path,omitempty"`
-	WriteMask          uint32    `json:"write_mask,omitempty"`
-	DestinationAddress string    `json:"destination_address,omitempty"`
-	DestinationPort    uint16    `json:"destination_port,omitempty"`
+	Kind               EventKind    `json:"kind"`
+	NativeKind         string       `json:"native_kind,omitempty"`
+	LossCount          *uint64      `json:"loss_count,omitempty"`
+	At                 time.Time    `json:"at"`
+	Source             string       `json:"source"`
+	ContainerID        string       `json:"container_id,omitempty"`
+	ExecID             string       `json:"exec_id,omitempty"`
+	ParentExecID       string       `json:"parent_exec_id,omitempty"`
+	PID                uint32       `json:"pid,omitempty"`
+	PIDNamespace       PIDNamespace `json:"pid_namespace,omitzero"`
+	Binary             string       `json:"binary,omitempty"`
+	FilePath           string       `json:"file_path,omitempty"`
+	WriteMask          uint32       `json:"write_mask,omitempty"`
+	DestinationAddress string       `json:"destination_address,omitempty"`
+	DestinationPort    uint16       `json:"destination_port,omitempty"`
 }
 
 // Diagnostic is a closed machine-readable observation count, not arbitrary logs.
@@ -69,17 +70,18 @@ type Diagnostic struct {
 // Capture is an immutable, bounded acquisition snapshot. Interrupted captures can
 // contain useful bytes; the window never asserts continuous/complete observation.
 type Capture struct {
-	Version     string                     `json:"version"`
-	CaptureID   string                     `json:"capture_id"`
-	HostID      string                     `json:"host_id"`
-	BootID      string                     `json:"boot_id"`
-	Window      evidence.ObservationWindow `json:"window"`
-	Containers  []Container                `json:"containers"`
-	Events      []Event                    `json:"events"`
-	Gaps        []evidence.Gap             `json:"gaps"`
-	Diagnostics []Diagnostic               `json:"diagnostics"`
-	Interrupted bool                       `json:"interrupted"`
-	Dropped     uint64                     `json:"dropped"`
+	Version          string                     `json:"version"`
+	CaptureID        string                     `json:"capture_id"`
+	HostID           string                     `json:"host_id"`
+	BootID           string                     `json:"boot_id"`
+	HostPIDNamespace uint32                     `json:"host_pid_namespace,omitempty"`
+	Window           evidence.ObservationWindow `json:"window"`
+	Containers       []Container                `json:"containers"`
+	Events           []Event                    `json:"events"`
+	Gaps             []evidence.Gap             `json:"gaps"`
+	Diagnostics      []Diagnostic               `json:"diagnostics"`
+	Interrupted      bool                       `json:"interrupted"`
+	Dropped          uint64                     `json:"dropped"`
 }
 
 // Validate checks metadata, never resource admission, coverage or identity trust.
