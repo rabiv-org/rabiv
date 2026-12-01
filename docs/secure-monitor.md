@@ -322,6 +322,13 @@ static or reporting capacity. Unconfirmed cleanup prevents further role launches
 and is not treated as a successful Cancel ACK. Background API/checkpoint requests
 reserve the remaining final-operation/cancellation quota.
 
+A discovery page with `PARTIAL/RESOURCE_EXHAUSTED` rejects individual admissions;
+it still refreshes admitted jobs and follows valid bounded pagination. Excluded
+jobs and incomplete discovery remain explicit, while admitted jobs retain early
+evaluation and final assessment. A session-wide operation-budget rejection stops
+background requests to preserve the reserved finalization capacity. Neither case
+increases the job, storage, checkpoint or operation limits.
+
 ### Identity, running metadata and reconciliation
 
 Helper-pinned discovery metadata contains actual CI claims. Running jobs do not

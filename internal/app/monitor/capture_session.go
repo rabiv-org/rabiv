@@ -147,9 +147,6 @@ func (e Engine) startDiscovery(ctx context.Context, s *sessionState, page int) {
 func (e Engine) finishDiscovery(ctx context.Context, s *sessionState, result operationCompletion, more bool) {
 	s.live.stopDiscovery()
 	s.live.discovery = nil
-	if result.reply.Code == "RESOURCE_EXHAUSTED" {
-		s.live.backgroundExhausted = true
-	}
 	if !more && errors.Is(result.err, context.Canceled) {
 		// Preserve a completed terminal response even when internal cancellation
 		// raced its delivery. Failed/partial responses remain explicit failures.
