@@ -35,12 +35,18 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	switch args[0] {
 	case "fetch":
 		return runFetch(ctx, args[1:], out)
+	case "fetch-session":
+		return runFetchBootstrap(ctx, args[1:], out)
+	case "fetch-session-child":
+		return runFetchSessionChild(ctx, args[1:], out)
 	case "worker-run":
 		return runWorkerLauncher(ctx, args[1:], out)
 	case "worker":
 		return runWorker(ctx, args[1:], out)
 	case "finalize":
 		return runFinalize(ctx, args[1:], out)
+	case "finalize-session":
+		return runFinalizeSession(ctx, args[1:], out)
 	default:
 		return errors.New("unknown Ingestor command")
 	}

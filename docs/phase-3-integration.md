@@ -157,6 +157,13 @@ Both outputs retain actual-byte enforcement at the storage sink. Cancellation,
 disk failure, conflict and integrity errors can still prevent ACK; size admission
 does not imply successful I/O, authenticity, coverage or authorization.
 
+Optional PID namespace fields are included in the measured capture/event bytes,
+not an uncharged correlation expansion. The automated session's host witness fits
+the existing capture header reserve; its bounded host/boot/capture context fits
+the v2 uncertainty header reserve. Go-encoder tests include maximum uint32 inodes
+and maximum identity widths. See [host namespace limitations](secure-monitor.md#optional-host-pid-namespace-witness)
+for the narrow private-PID exclusion guard and coordinated upgrade requirements.
+
 Consumers must read manifests at 1 MiB and runtime evidence at the shared 1 GiB
 ceiling, verifying exact bytes against references. The future Verifier evidence
 consumer is not implemented here. Memory remains proportional to decoded input

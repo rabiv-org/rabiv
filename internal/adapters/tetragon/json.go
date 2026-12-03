@@ -53,6 +53,9 @@ type process struct {
 	PID    uint32 `json:"pid"`
 	Binary string `json:"binary"`
 	Docker string `json:"docker"`
+	NS     struct {
+		PID correlate.PIDNamespace `json:"pid"`
+	} `json:"ns"`
 }
 type event struct {
 	Process  process                      `json:"process"`
@@ -188,6 +191,7 @@ func normalizeProbe(e event, result correlate.Event) (correlate.Event, error) {
 }
 
 func withProcessMetadata(result correlate.Event, e event) (correlate.Event, error) {
+	result.PIDNamespace = e.Process.NS.PID
 	result.ContainerID = e.Process.Docker
 	result.ExecID = e.Process.ExecID
 	result.ParentExecID = e.Parent.ExecID

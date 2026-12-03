@@ -31,6 +31,8 @@ func envelopeFixture() Capture {
 
 func TestEnvelopeCanonicalByteBoundary(t *testing.T) {
 	c := envelopeFixture()
+	c.HostPIDNamespace = math.MaxUint32
+	c.Events[0].PIDNamespace = PIDNamespace{Inum: math.MaxUint32, IsHost: true}
 	c.Events[0].Binary = "<>&中\u2028"
 	raw := jsonBytes(t, c)
 	for _, delta := range []int{-1, 0, 1} {
@@ -220,6 +222,29 @@ func TestTargetEnvelopeExactBoundaries(t *testing.T) {
 	}
 }
 
+func TestTargetMetadataRefreshReplacesIncrementally(t *testing.T) {
+	old := target("12")
+	old.Source.Ref = ""
+	var budget TargetBudget
+	if budget.Add(old) != nil {
+		t.Fatal("initial admission")
+	}
+	next := old
+	source := *old.Source
+	next.Source = &source
+	next.Source.Ref = strings.Repeat("r", 100)
+	for range 1000 {
+		if budget.Replace(old, next) != nil || budget.Replace(next, old) != nil {
+			t.Fatal("refresh accumulated an already admitted context")
+		}
+	}
+	original := budget
+	next.Source.Ref = strings.Repeat("x", int(MaxContextBytes))
+	if budget.Replace(old, next) == nil || budget != original {
+		t.Fatal("overflow admitted or consumed budget")
+	}
+}
+
 func TestEnvelopeOutputProofAgainstGoEncoding(t *testing.T) {
 	identity := build.Identity{Provider: build.GitLab, Instance: "http://a", ProjectID: "1", JobID: ""}
 	identity.JobID = strings.Repeat("1", int(MaxIdentityBytes)-len(jsonBytes(t, identity)))
@@ -227,6 +252,7 @@ func TestEnvelopeOutputProofAgainstGoEncoding(t *testing.T) {
 		t.Fatal("invalid maximal identity fixture")
 	}
 	row := AttributedEvent{Event: envelopeFixture().Events[0], Resolution: "MATCHED", ScopeID: strings.Repeat("s", 70), JobID: identity.JobID}
+	row.Event.PIDNamespace = PIDNamespace{Inum: math.MaxUint32, IsHost: true}
 	if overhead := len(jsonBytes(t, row)) - len(jsonBytes(t, row.Event)); overhead != 1130 {
 		t.Fatalf("event wrapper changed: %d", overhead)
 	}
@@ -251,6 +277,7 @@ func TestEnvelopeFixedReservationsAgainstGoEncoding(t *testing.T) {
 	at := time.Date(9999, 12, 31, 23, 59, 59, 999999999, time.UTC)
 	c := envelopeFixture()
 	c.CaptureID, c.HostID, c.BootID = strings.Repeat("i", 128), strings.Repeat("h", 128), strings.Repeat("b", 128)
+	c.HostPIDNamespace = math.MaxUint32
 	c.Window = evidence.ObservationWindow{From: at, Until: at}
 	c.Events = []Event{}
 	c.Interrupted, c.Dropped = true, math.MaxUint64

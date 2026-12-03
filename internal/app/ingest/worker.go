@@ -22,9 +22,11 @@ type SubjectBytes struct {
 	Bytes []byte
 }
 type Contents struct {
-	Subjects                       []SubjectBytes
-	Provenance, ExistingSBOM       []byte
-	ProvenancePresent, SBOMPresent bool
+	Subjects                             []SubjectBytes
+	Provenance, ExistingSBOM             []byte
+	ProvenancePresent, SBOMPresent       bool
+	Selection                            *SelectionResult
+	ProvenanceCandidates, SBOMCandidates []SubjectBytes
 }
 type ArchiveReader interface {
 	Read(context.Context, []byte, []string) (Contents, error)
@@ -45,36 +47,47 @@ type SBOMObject struct {
 	Reference artifact.ObjectReference `json:"reference"`
 }
 
+type LocatedObject struct {
+	Name      string                   `json:"name"`
+	Reference artifact.ObjectReference `json:"reference"`
+}
+
 // SBOMBundle explicitly indexes one Syft file scan per selected subject. Its
 // reference fits v1's single SBOMRef without claiming one file scan covers the
 // whole release group. Raw supplied SBOM/provenance bytes remain separately pinned.
 type SBOMBundle struct {
-	Version       string                    `json:"version"`
-	SBOMs         []SBOMObject              `json:"sboms"`
-	ProvenanceRaw *artifact.ObjectReference `json:"provenance_raw,omitempty"`
-	ExistingSBOM  *artifact.ObjectReference `json:"existing_sbom,omitempty"`
-	Issues        []string                  `json:"issues"`
+	Version              string                    `json:"version"`
+	SBOMs                []SBOMObject              `json:"sboms"`
+	ProvenanceRaw        *artifact.ObjectReference `json:"provenance_raw,omitempty"`
+	ExistingSBOM         *artifact.ObjectReference `json:"existing_sbom,omitempty"`
+	Issues               []string                  `json:"issues"`
+	ProvenanceCandidates []LocatedObject           `json:"provenance_candidates,omitempty"`
+	SBOMCandidates       []LocatedObject           `json:"sbom_candidates,omitempty"`
 }
 
 // WorkerResult is an untrusted producer claim. Finalization independently checks
 // references/bytes/build bindings. A compromised worker can still poison its own
 // inputs; no provenance authenticity or security assessment is asserted here.
 type WorkerResult struct {
-	Version           string                    `json:"version"`
-	Build             build.Context             `json:"build"`
-	JobRef            artifact.ObjectReference  `json:"job_ref"`
-	Archive           artifact.ObjectReference  `json:"archive"`
-	RequestedSubjects []string                  `json:"requested_subjects"`
-	Subjects          []SubjectObject           `json:"subjects"`
-	SBOMs             []SBOMObject              `json:"sboms"`
-	ProvenanceRaw     *artifact.ObjectReference `json:"provenance_raw,omitempty"`
-	Provenance        *provenance.Reference     `json:"provenance,omitempty"`
-	ExistingSBOM      *artifact.ObjectReference `json:"existing_sbom,omitempty"`
-	Issues            []string                  `json:"issues"`
-	Failure           *v1.Failure               `json:"failure,omitempty"`
+	Version              string                    `json:"version"`
+	Build                build.Context             `json:"build"`
+	JobRef               artifact.ObjectReference  `json:"job_ref"`
+	Archive              artifact.ObjectReference  `json:"archive"`
+	RequestedSubjects    []string                  `json:"requested_subjects"`
+	Subjects             []SubjectObject           `json:"subjects"`
+	SBOMs                []SBOMObject              `json:"sboms"`
+	ProvenanceRaw        *artifact.ObjectReference `json:"provenance_raw,omitempty"`
+	Provenance           *provenance.Reference     `json:"provenance,omitempty"`
+	ExistingSBOM         *artifact.ObjectReference `json:"existing_sbom,omitempty"`
+	Issues               []string                  `json:"issues"`
+	Failure              *v1.Failure               `json:"failure,omitempty"`
+	Selection            *SelectionResult          `json:"selection,omitempty"`
+	ProvenanceCandidates []LocatedObject           `json:"provenance_candidates,omitempty"`
+	SBOMCandidates       []LocatedObject           `json:"sbom_candidates,omitempty"`
 }
 
 const workerResultVersion = "acquisition-worker/v2"
+const selectedWorkerVersion = "acquisition-worker/v3"
 
 func subjectSelection(names []string, digest artifact.Digest) (map[string]bool, error) {
 	if len(names) == 0 || len(names) > 128 {
@@ -100,10 +113,10 @@ func validByteLimits(limits ...int64) bool {
 }
 
 func (r WorkerResult) Validate() error {
-	if r.Version != workerResultVersion || r.Build.ValidateComplete() != nil || r.JobRef.Validate() != nil || r.Archive.Validate() != nil || r.Subjects == nil || r.SBOMs == nil || r.Issues == nil {
+	if r.Build.ValidateComplete() != nil || r.JobRef.Validate() != nil || r.Archive.Validate() != nil || r.Subjects == nil || r.SBOMs == nil || r.Issues == nil {
 		return errors.New("invalid worker result")
 	}
-	requested, err := subjectSelection(r.RequestedSubjects, r.JobRef.Digest)
+	requested, err := r.expectedSubjects()
 	if err != nil {
 		return err
 	}
@@ -138,7 +151,7 @@ func (r WorkerResult) validateMetadata() error {
 		}
 	}
 	for _, issue := range r.Issues {
-		if !slices.Contains([]string{"PROVENANCE_MISSING", "PROVENANCE_MALFORMED", "PROVENANCE_UNSUPPORTED", "PROVENANCE_INVALID_SUBJECTS", "PROVENANCE_INVALID_DEPENDENCY_DIGEST", "PROVENANCE_PREDICATE_INCOMPLETE", "PROVENANCE_SUBJECT_MISMATCH", "EXISTING_SBOM_UNVERIFIED"}, issue) {
+		if !provenance.IsProjectionIssue(issue) && !slices.Contains([]string{"PROVENANCE_MISSING", "PROVENANCE_AMBIGUOUS", "PROVENANCE_SUBJECT_MISMATCH", "EXISTING_SBOM_UNVERIFIED"}, issue) {
 			return errors.New("invalid acquisition issue code")
 		}
 	}
@@ -204,8 +217,6 @@ func Process(ctx context.Context, fetch acquire.Source, out acquire.Sink, archiv
 	if !job.ArtifactsRequested || job.Archive == nil || job.Failure != nil {
 		return zero, errors.New("fetched archive unavailable")
 	}
-	r := WorkerResult{Version: workerResultVersion, Build: job.Build, JobRef: jobRef, Archive: *job.Archive, RequestedSubjects: slices.Clone(names), Subjects: []SubjectObject{}, SBOMs: []SBOMObject{}, Issues: []string{}}
-
 	transport, err := fetch.Get(ctx, *job.Archive, maxArchive)
 	if err != nil {
 		// A referenced-object read can fail because of storage or integrity.
@@ -214,9 +225,14 @@ func Process(ctx context.Context, fetch acquire.Source, out acquire.Sink, archiv
 		return zero, err
 	}
 	contents, err := archive.Read(ctx, transport, names)
+	if errors.Is(err, ErrSelection) {
+		// A mismatched inspection cannot support any bound producer record.
+		return zero, err
+	}
+	r := newWorkerResult(jobRef, job, names, contents.Selection)
 	if err != nil {
 		r.Failure = acquire.Failure(err)
-		return writeWorkerResult(ctx, out, id, r)
+		return r.writeInspectionFailure(ctx, out, id, parser, contents, maxEntry, maxSBOM)
 	}
 	if err := r.storeMetadata(ctx, out, parser, contents, maxSBOM); err != nil {
 		return zero, err
@@ -224,7 +240,7 @@ func Process(ctx context.Context, fetch acquire.Source, out acquire.Sink, archiv
 	if err := r.scanSubjects(ctx, out, scanner, contents.Subjects, maxEntry, maxSBOM); err != nil {
 		return zero, err
 	}
-	r.noteProvenanceMismatch()
+	r.noteInspectionIssues()
 	return writeWorkerResult(ctx, out, id, r)
 }
 
@@ -240,8 +256,8 @@ func (r *WorkerResult) storeMetadata(ctx context.Context, out acquire.Sink, pars
 		}
 		r.ProvenanceRaw = &ref
 		r.Provenance, r.Issues = parser.Parse(contents.Provenance, ref)
-	} else {
-		r.Issues = append(r.Issues, "PROVENANCE_MISSING")
+	} else if issue := r.unavailableProvenanceIssue(); issue != "" {
+		r.Issues = append(r.Issues, issue)
 	}
 	if contents.SBOMPresent {
 		ref, e := storeContent(ctx, out, contents.ExistingSBOM, maxSBOM)
@@ -251,25 +267,66 @@ func (r *WorkerResult) storeMetadata(ctx context.Context, out acquire.Sink, pars
 		r.ExistingSBOM = &ref
 		r.Issues = append(r.Issues, "EXISTING_SBOM_UNVERIFIED")
 	}
+	var err error
+	if !contents.ProvenancePresent {
+		r.ProvenanceCandidates, err = storeCandidates(ctx, out, contents.ProvenanceCandidates, 1<<20)
+		if err != nil {
+			return err
+		}
+	}
+	if !contents.SBOMPresent {
+		r.SBOMCandidates, err = storeCandidates(ctx, out, contents.SBOMCandidates, maxSBOM)
+	}
+	return err
+}
 
-	return nil
+// Only the selected reader reports independently CRC-checked partial members.
+// Retain them after a later member failure without scanning an invalid archive
+// or converting the producer failure into a successful/complete subject group.
+func (r WorkerResult) writeInspectionFailure(ctx context.Context, out acquire.Sink, id string, parser ProvenanceParser, c Contents, maxEntry, maxSBOM int64) (artifact.ObjectReference, error) {
+	if r.Selection == nil || !r.Selection.InventoryComplete {
+		return writeWorkerResult(ctx, out, id, r)
+	}
+	if err := r.storeMetadata(ctx, out, parser, c, maxSBOM); err != nil {
+		return artifact.ObjectReference{}, err
+	}
+	for _, s := range c.Subjects {
+		if _, err := r.storeSubject(ctx, out, s, maxEntry); err != nil {
+			return artifact.ObjectReference{}, err
+		}
+	}
+	return writeWorkerResult(ctx, out, id, r)
+}
+
+func (r *WorkerResult) storeSubject(ctx context.Context, out acquire.Sink, s SubjectBytes, limit int64) (artifact.Subject, error) {
+	ref, err := storeContent(ctx, out, s.Bytes, limit)
+	if err != nil {
+		return artifact.Subject{}, err
+	}
+	subject := artifact.Subject{Name: s.Name, Digest: ref.Digest}
+	r.Subjects = append(r.Subjects, SubjectObject{Subject: subject, Reference: ref})
+	return subject, nil
 }
 
 func (r *WorkerResult) scanSubjects(ctx context.Context, out acquire.Sink, scanner Scanner, subjects []SubjectBytes, maxEntry, maxSBOM int64) error {
 	for _, s := range subjects {
-		ref, e := storeContent(ctx, out, s.Bytes, maxEntry)
-		if e != nil {
-			return e
+		subject, err := r.storeSubject(ctx, out, s, maxEntry)
+		if err != nil {
+			return err
 		}
-		subject := artifact.Subject{Name: s.Name, Digest: ref.Digest}
-		r.Subjects = append(r.Subjects, SubjectObject{Subject: subject, Reference: ref})
-		sbom, e := scanner.Scan(ctx, s.Bytes, ref.Digest)
+		if r.Failure != nil {
+			continue // Keep later validated bytes; do not resume failed scanning.
+		}
+		sbom, e := scanner.Scan(ctx, s.Bytes, subject.Digest)
 		if e != nil {
 			r.Failure = acquire.Failure(e)
 			// Scanner failure is a producer outcome; channel failures return errors.
-			return nil
+			if r.Selection == nil {
+				return nil // Preserve the legacy v2 processing profile.
+			}
+			continue
 		}
-		ref, e = storeContent(ctx, out, sbom, maxSBOM)
+		ref, e := storeContent(ctx, out, sbom, maxSBOM)
 		if e != nil {
 			return e
 		}
@@ -290,7 +347,7 @@ func writeWorkerResult(ctx context.Context, out acquire.Sink, id string, r Worke
 	return out.Put(ctx, id, bytes.NewReader(data), 1<<20)
 }
 
-func (r *WorkerResult) noteProvenanceMismatch() {
+func (r *WorkerResult) noteInspectionIssues() {
 	if r.Failure == nil && r.Provenance != nil {
 		var subjects []artifact.Subject
 		for _, s := range r.Subjects {
@@ -299,5 +356,8 @@ func (r *WorkerResult) noteProvenanceMismatch() {
 		if !artifact.ContainsSubjects(r.Provenance.Subjects, subjects) {
 			r.Issues = append(r.Issues, "PROVENANCE_SUBJECT_MISMATCH")
 		}
+	}
+	if r.Selection != nil && len(r.Selection.Missing) > 0 && r.Failure == nil {
+		r.Failure = &v1.Failure{Code: v1.InputUnavailable}
 	}
 }

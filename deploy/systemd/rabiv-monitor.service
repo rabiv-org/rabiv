@@ -1,0 +1,42 @@
+[Unit]
+Description=RABIV bounded observe-only monitoring session
+Requires=rabiv-launcher.socket
+After=rabiv-launcher.socket
+
+[Service]
+Type=exec
+User=rabiv-controller
+Group=rabiv-controller
+SupplementaryGroups=rabiv-control rabiv-report
+ExecStart=/usr/local/bin/rabiv monitor --config /etc/rabiv/config.json
+Environment=LANG=C.UTF-8 PATH=/usr/bin:/bin
+UMask=0077
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+AmbientCapabilities=
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX
+ReadWritePaths=/var/lib/rabiv-monitor/reports
+InaccessiblePaths=/var/lib/rabiv-monitor/credentials /var/lib/rabiv-monitor/state /var/lib/rabiv/decisions -/run/docker.sock -/run/tetragon
+MemoryMax=256M
+MemorySwapMax=0
+CPUQuota=100%
+TasksMax=32
+RuntimeMaxSec=7600
+TimeoutStopSec=3900
+KillMode=mixed
+Restart=no
+
+[Install]
+WantedBy=multi-user.target

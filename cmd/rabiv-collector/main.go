@@ -37,6 +37,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return runCapture(ctx, args[1:], out)
 	case "process":
 		return runProcess(ctx, args[1:], out)
+	case "process-session":
+		return runProcessSession(ctx, args[1:], out)
+	case "process-checkpoint":
+		return runProcessCheckpoint(ctx, args[1:], out)
+	case "capture-session":
+		return runCaptureSession(ctx, args[1:], out)
 	default:
 		return errors.New("unknown Collector command")
 	}
