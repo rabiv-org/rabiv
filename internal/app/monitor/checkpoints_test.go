@@ -279,3 +279,106 @@ func TestCheckpointOperationalFailuresDoNotClaimCompleteSession(t *testing.T) {
 		})
 	}
 }
+
+type boundaryDiscoveryControl struct {
+	*liveControl
+	delay    time.Duration
+	fail     bool
+	calls    int
+	canceled bool
+}
+
+func (c *boundaryDiscoveryControl) Execute(
+	ctx context.Context,
+	q Request,
+	notify func(Reply),
+) (Reply, error) {
+	if q.Operation != Discover {
+		return c.liveControl.Execute(ctx, q, notify)
+	}
+
+	c.calls++
+
+	if c.calls == 1 {
+		select {
+		case <-time.After(c.delay):
+			if c.fail {
+				return Reply{
+					State: "FAILED",
+					Code:  "DISCOVERY_FAILED",
+				}, nil
+			}
+
+		case <-ctx.Done():
+			c.canceled = true
+			return Reply{
+				State: "FAILED",
+				Code:  "DISCOVERY_FAILED",
+			}, ctx.Err()
+		}
+	}
+
+	return Reply{
+		State: "COMPLETED",
+		Jobs:  c.jobs,
+	}, nil
+}
+
+func TestDiscoveryAtCaptureBoundary(t *testing.T) {
+	for _, tc := range []struct {
+		name       string
+		delay      time.Duration
+		fail       bool
+		incomplete bool
+		canceled   bool
+	}{
+		{
+			"normal completion",
+			2 * time.Second,
+			false, false, false,
+		},
+		{
+			"real discovery failure",
+			2 * time.Second,
+			true, true, false,
+		},
+		{
+			"stalled discovery",
+			time.Hour,
+			false, true, true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			synctest.Test(t, func(t *testing.T) {
+				e, live := liveEngine(t, 1)
+				e.Config.Capture.CheckpointSeconds = 0
+				e.Config.Limits.FinalizationSeconds = 300
+
+				c := &boundaryDiscoveryControl{
+					liveControl: live,
+					delay:       tc.delay,
+					fail:        tc.fail,
+				}
+				e.Control = c
+
+				s, _, err := e.Run(context.Background())
+
+				if s.DiscoveryIncomplete != tc.incomplete ||
+					c.canceled != tc.canceled ||
+					(err != nil) != tc.incomplete {
+					t.Fatalf(
+						"incomplete=%v canceled=%v err=%v",
+						s.DiscoveryIncomplete,
+						c.canceled,
+						err,
+					)
+				}
+
+				if len(s.Jobs) != 1 ||
+					s.Jobs[0].State != "ASSESSED" {
+					t.Fatalf("final assessment lost: %+v", s)
+				}
+			})
+		})
+	}
+}

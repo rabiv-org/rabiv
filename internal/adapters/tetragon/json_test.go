@@ -1,6 +1,7 @@
 package tetragon
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -9,6 +10,63 @@ import (
 
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 )
+
+func TestNativePIDNamespaceIsPreserved(t *testing.T) {
+	for _, tc := range []struct {
+		name, namespace string
+		inum            uint32
+		host            bool
+	}{
+		{"host", `{"inum":4026531836,"is_host":true}`, 4026531836, true},
+		{"container_proto_default", `{"inum":4026532561}`, 4026532561, false},
+		{"explicit_non_host", `{"inum":4026532561,"is_host":false}`, 4026532561, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			raw := `{"time":"2026-01-02T03:04:05Z","process_exec":{"process":{"exec_id":"exec","pid":7,"ns":{"pid":` + tc.namespace + `},"arguments":"not retained"}}}`
+			e, err := Normalize([]byte(raw), 4096)
+			if err != nil {
+				t.Fatal(err)
+			}
+			encoded, err := json.Marshal(e)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var fields struct {
+				PIDNamespace struct {
+					Inum   uint32 `json:"inum"`
+					IsHost bool   `json:"is_host"`
+				} `json:"pid_namespace"`
+			}
+			if json.Unmarshal(encoded, &fields) != nil || fields.PIDNamespace.Inum != tc.inum || fields.PIDNamespace.IsHost != tc.host || strings.Contains(string(encoded), "not retained") {
+				t.Fatalf("native process.ns.pid lost or secrets retained: %s", encoded)
+			}
+		})
+	}
+}
+
+func TestNativePIDNamespaceMissingAndMalformed(t *testing.T) {
+	for _, tc := range []struct {
+		field string
+		valid bool
+	}{
+		{"", true},
+		{`,"ns":null`, true},
+		{`,"ns":{"pid":null}`, true},
+		{`,"ns":{"pid":{}}`, true},
+		{`,"namespaces":{"pid":{"inum":42,"is_host":true}}`, true},
+		{`,"ns":{"pid":{"inum":-1,"is_host":true}}`, false},
+		{`,"ns":{"pid":{"inum":4294967296,"is_host":true}}`, false},
+		{`,"ns":{"pid":{"inum":1.5}}`, false},
+		{`,"ns":{"pid":{"inum":42,"is_host":"true"}}`, false},
+		{`,"ns":{"pid":{"inum":42,"inum":43,"is_host":true}}`, false},
+	} {
+		raw := `{"time":"2026-01-02T03:04:05Z","process_exec":{"process":{"exec_id":"exec","pid":7` + tc.field + `}}}`
+		e, err := Normalize([]byte(raw), 4096)
+		if (err == nil) != tc.valid || err == nil && e.PIDNamespace != (correlate.PIDNamespace{}) {
+			t.Fatalf("missing/malformed namespace %s: %+v %v", tc.field, e, err)
+		}
+	}
+}
 
 func FuzzNormalize(f *testing.F) {
 	for _, raw := range []string{`{"time":"2026-01-02T03:04:05Z","process_exec":{"process":{"exec_id":"exec"}}}`, `{"time":"2026-01-02T03:04:05Z","rate_limit_info":{"number_of_dropped_process_events":"7"}}`, `{`, `{"time":null}`} {

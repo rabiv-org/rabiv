@@ -54,9 +54,13 @@ func TestCheckpointIntervalBoundsAndInvalidConfiguration(t *testing.T) {
 
 func TestCheckpointFreezesAllEpochsLossAndDiagnostics(t *testing.T) {
 	s := checkpointFixture(t)
+	s.snapshot.HostPIDNamespace = 42
 	at := s.snapshot.Window.From
 	loss := uint64(7)
 	s.snapshot.Events = append(s.snapshot.Events, correlate.Event{Kind: correlate.SourceLoss, At: at, Source: "TETRAGON", LossCount: &loss})
+	e := checkpointEvent()
+	e.PIDNamespace = correlate.PIDNamespace{Inum: 42, IsHost: true}
+	s.snapshot.Events = append(s.snapshot.Events, e)
 	s.snapshot.Containers = []correlate.Container{
 		{ID: strings.Repeat("a", 64), At: at, StartedAt: &at, RawRole: "build", JobID: "12"},
 		{ID: strings.Repeat("a", 64), At: at, StartedAt: &at, RawRole: "service", JobID: "13"},
@@ -70,12 +74,17 @@ func TestCheckpointFreezesAllEpochsLossAndDiagnostics(t *testing.T) {
 		t.Fatalf("snapshot discarded observations: %+v", frozen)
 	}
 	s.snapshot.Events[0].Kind = correlate.Unsupported
+	s.snapshot.HostPIDNamespace = 99
+	s.snapshot.Events[1].PIDNamespace.Inum = 99
 	*s.snapshot.Containers[0].StartedAt = at.Add(time.Hour)
 	loss = 99
 	s.counts["INVENTORY_UNAVAILABLE"] = 99
 	delete(s.gaps, evidence.ScopeMetadataUnavailable)
 	if frozen.Events[0].Kind != correlate.SourceLoss || *frozen.Events[0].LossCount != 7 || frozen.Containers[0].StartedAt.Equal(*s.snapshot.Containers[0].StartedAt) || frozen.Diagnostics[0].Count != 2 || frozen.Gaps[0].Code != evidence.ScopeMetadataUnavailable {
 		t.Fatal("checkpoint shared mutable observation state")
+	}
+	if frozen.HostPIDNamespace != 42 || frozen.Events[1].PIDNamespace != e.PIDNamespace {
+		t.Fatal("checkpoint namespace metadata changed after freeze")
 	}
 }
 
@@ -220,6 +229,7 @@ func TestCheckpointOutputBoundMatchesGoEncoding(t *testing.T) {
 	id := build.Identity{Provider: build.GitLab, Instance: "http://a", ProjectID: "1"}
 	id.JobID = strings.Repeat("1", int(correlate.MaxIdentityBytes)-len(marshal(id)))
 	row := correlate.AttributedEvent{Event: checkpointEvent(), Resolution: "MATCHED", ScopeID: strings.Repeat("s", 70), JobID: id.JobID}
+	row.Event.PIDNamespace = correlate.PIDNamespace{Inum: ^uint32(0), IsHost: true}
 	if len(marshal(id)) != int(correlate.MaxIdentityBytes) || len(marshal(row))-len(marshal(row.Event)) != 1130 {
 		t.Fatal("Go encoding changed the M05 per-event proof")
 	}

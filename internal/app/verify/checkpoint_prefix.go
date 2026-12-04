@@ -7,7 +7,6 @@ import (
 	"encoding/json"
 	jsonv2 "encoding/json/v2"
 
-	"github.com/rabiv-org/rabiv/internal/app/correlate"
 	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 )
 
@@ -25,7 +24,8 @@ func (p RuntimePrefix) validate() error {
 	return nil
 }
 
-func runtimePrefixes(ctx context.Context, events []correlate.AttributedEvent, counts []int) (map[int]artifact.Digest, error) {
+func runtimePrefixes(ctx context.Context, record runtimeRecord, counts []int) (map[int]artifact.Digest, error) {
+	events := record.Result.Events
 	wanted := make(map[int]bool, len(counts))
 	last := 0
 	for _, count := range counts {
@@ -38,6 +38,17 @@ func runtimePrefixes(ctx context.Context, events []correlate.AttributedEvent, co
 	result := make(map[int]artifact.Digest, len(wanted))
 	h := sha256.New()
 	_, _ = h.Write([]byte("rabiv-runtime-event-prefix/v1\n"))
+	if record.Uncertainty != nil && record.Uncertainty.HostPIDNamespace.Inum != 0 {
+		n := record.Uncertainty.HostPIDNamespace
+		// Object IDs change per checkpoint; the host/boot witness must remain
+		// identical across prefixes and final evidence. Legacy hashes stay intact.
+		n.CaptureID = ""
+		_, _ = h.Write([]byte("host-pid-namespace/v1\n"))
+		if err := jsonv2.MarshalWrite(h, n, json.DefaultOptionsV1()); err != nil {
+			return nil, err
+		}
+		_, _ = h.Write([]byte{'\n'})
+	}
 	if wanted[0] {
 		result[0] = artifact.Digest{Algorithm: "sha256", Value: hex.EncodeToString(h.Sum(nil))}
 	}
@@ -71,12 +82,12 @@ func validateCheckpointPrefixes(prefixes []RuntimePrefix) error {
 	return nil
 }
 
-func matchCheckpointPrefixes(ctx context.Context, events []correlate.AttributedEvent, prefixes []RuntimePrefix) bool {
+func matchCheckpointPrefixes(ctx context.Context, record runtimeRecord, prefixes []RuntimePrefix) bool {
 	counts := make([]int, len(prefixes))
 	for i, prefix := range prefixes {
 		counts[i] = prefix.Count
 	}
-	actual, err := runtimePrefixes(ctx, events, counts)
+	actual, err := runtimePrefixes(ctx, record, counts)
 	if err != nil {
 		return false
 	}

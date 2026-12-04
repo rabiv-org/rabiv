@@ -34,6 +34,7 @@ func runCaptureSession(ctx context.Context, args []string, out io.Writer) error 
 	}
 	defer func() { _ = sink.Close() }()
 	o.capture.BootID = boot
+	o.capture.HostPIDNamespace = confirmedPIDNamespace(in, c.HostID, boot, selfPIDNamespace(os.Readlink))
 	// READY, checkpoint descriptors and the final ACK share one framed output.
 	locked := &captureOutput{writer: out}
 	out = locked
@@ -62,6 +63,17 @@ func runCaptureSession(ctx context.Context, args []string, out io.Writer) error 
 	}
 	captureErr := captureSource(ctx, o, export, sink, out)
 	return errors.Join(captureErr, export.Close())
+}
+
+// Role/config and actual boot preflight precede this check. A readable self
+// namespace alone cannot establish host identity. Missing or conflicting input
+// leaves the capture usable but disables the optional host-exclusion guard.
+func confirmedPIDNamespace(in launcher.CaptureInput, host, boot string, self uint32) uint32 {
+	w := in.HostPIDNamespace
+	if self == 0 || self != w.Inum || host == "" || boot == "" || in.SessionID == "" || w.HostID != host || w.BootID != boot || in.BootID != boot || in.ID != "capture-"+in.SessionID || w.CaptureID != in.ID {
+		return 0
+	}
+	return self
 }
 
 type captureOutput struct {

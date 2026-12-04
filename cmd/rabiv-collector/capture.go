@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +18,27 @@ import (
 	"github.com/rabiv-org/rabiv/internal/app/collect"
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 )
+
+// This is only the role's own namespace, never a host-identity assertion.
+// Exclusion additionally requires the trusted launcher's bound witness.
+func selfPIDNamespace(readlink func(string) (string, error)) uint32 {
+	link, err := readlink("/proc/self/ns/pid")
+	if err != nil {
+		return 0
+	}
+	return parsePIDNamespace(link)
+}
+
+func parsePIDNamespace(link string) uint32 {
+	if !strings.HasPrefix(link, "pid:[") || !strings.HasSuffix(link, "]") {
+		return 0
+	}
+	n, err := strconv.ParseUint(link[5:len(link)-1], 10, 32)
+	if err != nil || n == 0 || link != "pid:["+strconv.FormatUint(n, 10)+"]" {
+		return 0
+	}
+	return uint32(n)
+}
 
 type captureOptions struct {
 	channel      string

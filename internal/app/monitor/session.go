@@ -157,13 +157,25 @@ func (e Engine) poll(ctx context.Context, s *sessionState) {
 }
 
 func (e Engine) acceptDiscovery(s *sessionState, page int, r Reply, err error) int {
+	// A partial admission page still carries valid updates for known jobs.
+	// Only session-wide exhaustion stops background work and preserves the
+	// remaining operation reserve, including during post-capture polling.
+	if s.live != nil && r.Code == "RESOURCE_EXHAUSTED" && r.State != "PARTIAL" {
+		s.live.backgroundExhausted = true
+	}
 	if err != nil || (r.State != "COMPLETED" && r.State != "PARTIAL") {
 		s.summary.DiscoveryIncomplete = true
 		s.retryAt = time.Now().Add(time.Duration(min(max(r.RetrySeconds, 0), 60)) * time.Second)
 		return 0
 	}
 	s.observe(r.Jobs, e.Config.Limits.MaxJobs)
-	if r.State == "PARTIAL" || r.NextPage != 0 && (r.NextPage <= page || r.NextPage > 1000) {
+	if r.State == "PARTIAL" {
+		s.summary.DiscoveryIncomplete = true
+		if r.Code != "RESOURCE_EXHAUSTED" {
+			return 0
+		}
+	}
+	if r.NextPage != 0 && (r.NextPage <= page || r.NextPage > 1000) {
 		s.summary.DiscoveryIncomplete = true
 		return 0
 	}

@@ -25,7 +25,7 @@ func (e execution) Execute(c context.Context, q monitor.Request, n func(monitor.
 }
 
 func TestFramingRejectsPrivilegeFieldsAndMalformedInput(t *testing.T) {
-	for _, field := range []string{`"uid":0`, `"argv":["/bin/sh"]`, `"unit_properties":[]`, `"path":"/etc/shadow"`, `"env":{}`, `"operation":"discover"`} {
+	for _, field := range []string{`"uid":0`, `"argv":["/bin/sh"]`, `"unit_properties":[]`, `"path":"/etc/shadow"`, `"env":{}`, `"operation":"discover"`, `"host_pid_namespace":{"inum":42,"host_id":"host","boot_id":"boot","capture_id":"capture-s"}`} {
 		raw := []byte(`{"version":"launcher/v1","id":"r","operation":"start_capture","session":"s",` + field + `}`)
 		var b bytes.Buffer
 		_ = binary.Write(&b, binary.BigEndian, uint32(len(raw)))

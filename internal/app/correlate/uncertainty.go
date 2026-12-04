@@ -13,9 +13,10 @@ import (
 // producer claim bound to the original capture reference, not an independent
 // replay or proof of coverage. Result retains every original gap and event.
 type UncertaintyContext struct {
-	Window      evidence.ObservationWindow `json:"window"`
-	CaptureGaps []evidence.Gap             `json:"capture_gaps"`
-	Jobs        []JobUncertainty           `json:"jobs"`
+	HostPIDNamespace HostPIDNamespace           `json:"host_pid_namespace,omitzero"`
+	Window           evidence.ObservationWindow `json:"window"`
+	CaptureGaps      []evidence.Gap             `json:"capture_gaps"`
+	Jobs             []JobUncertainty           `json:"jobs"`
 }
 
 type JobUncertainty struct {
@@ -60,6 +61,9 @@ func DescribeUncertainty(c Capture, targets []build.Context, runner string) Unce
 
 func captureUncertainty(c Capture, targets []build.Context) UncertaintyContext {
 	u := UncertaintyContext{Window: c.Window, CaptureGaps: []evidence.Gap{}, Jobs: make([]JobUncertainty, len(targets))}
+	if c.HostPIDNamespace != 0 {
+		u.HostPIDNamespace = HostPIDNamespace{Inum: c.HostPIDNamespace, HostID: c.HostID, BootID: c.BootID, CaptureID: c.CaptureID}
+	}
 	for i, t := range targets {
 		u.Jobs[i] = JobUncertainty{Build: t.Identity, Metadata: []RoleGap{}}
 	}

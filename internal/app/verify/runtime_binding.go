@@ -3,6 +3,8 @@ package verify
 import (
 	"errors"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 	"github.com/rabiv-org/rabiv/internal/domain/artifact"
@@ -82,6 +84,9 @@ func validResolution(a correlate.AttributedEvent) bool {
 }
 
 func bindRuntime(r runtimeRecord, b evidence.Bundle, q Request) error {
+	if !r.bindHostPIDNamespace(q.HostID, q.BootID, q.SessionID, false) {
+		return errRuntimeBinding
+	}
 	if r.Uncertainty != nil && !bindUncertainty(*r.Uncertainty, b, q) {
 		return errRuntimeBinding
 	}
@@ -107,6 +112,22 @@ func bindRuntime(r runtimeRecord, b evidence.Bundle, q Request) error {
 		return err
 	}
 	return bindObservations(r.Result, b, target)
+}
+
+func (r runtimeRecord) bindHostPIDNamespace(host, boot, session string, checkpoint bool) bool {
+	if r.Uncertainty == nil || r.Uncertainty.HostPIDNamespace == (correlate.HostPIDNamespace{}) {
+		return true
+	}
+	n := r.Uncertainty.HostPIDNamespace
+	if host == "" || boot == "" || session == "" || n.HostID != host || n.BootID != boot || n.CaptureID != r.CaptureRef.ID {
+		return false
+	}
+	if !checkpoint {
+		return n.CaptureID == "capture-"+session
+	}
+	prefix := "checkpoint-" + session + "-"
+	sequence, err := strconv.Atoi(strings.TrimPrefix(n.CaptureID, prefix))
+	return err == nil && sequence > 0 && sequence <= MaxCheckpointCount && n.CaptureID == prefix+strconv.Itoa(sequence)
 }
 
 func bindUncertainty(u correlate.UncertaintyContext, b evidence.Bundle, q Request) bool {

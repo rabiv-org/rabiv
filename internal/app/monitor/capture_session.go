@@ -26,6 +26,33 @@ type sessionActivities struct {
 	sequence            int
 	backgroundExhausted bool
 	unsafe              bool
+	captureCompleted    bool
+}
+
+func (a *sessionActivities) stopAfterCaptureLoop() {
+	if !a.captureCompleted {
+		a.cancel()
+		return
+	}
+
+	if a.stopCheckpoint != nil {
+		a.stopCheckpoint()
+	}
+}
+
+func (s *sessionState) recordCaptureCompletion(result operationCompletion) {
+	s.summary.CaptureRef = result.reply.Reference
+	s.summary.Provisional.Capture = result.reply.Checkpoints
+
+	if result.reply.Code == "CHECKPOINT_DESCRIPTOR_INVALID" {
+		s.summary.Provisional.note(result.reply.Code)
+	}
+
+	if result.err != nil || result.reply.State != "COMPLETED" {
+		s.summary.Codes = append(s.summary.Codes, "RUNTIME_FAILED")
+	}
+
+	s.live.captureCompleted = result.err == nil && result.reply.State == "COMPLETED"
 }
 
 func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
@@ -42,7 +69,8 @@ func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
 		if stopTimers != nil {
 			stopTimers()
 		}
-		s.live.cancel()
+
+		s.live.stopAfterCaptureLoop()
 	}()
 	for {
 		select {
@@ -71,11 +99,7 @@ func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
 				return
 			}
 		case result := <-done:
-			s.summary.CaptureRef = result.reply.Reference
-			s.summary.Provisional.Capture = result.reply.Checkpoints
-			if result.err != nil || result.reply.State != "COMPLETED" {
-				s.summary.Codes = append(s.summary.Codes, "RUNTIME_FAILED")
-			}
+			s.recordCaptureCompletion(result)
 			return
 		case <-ctx.Done():
 			s.summary.Interrupted = true
@@ -144,9 +168,6 @@ func (e Engine) startDiscovery(ctx context.Context, s *sessionState, page int) {
 func (e Engine) finishDiscovery(ctx context.Context, s *sessionState, result operationCompletion, more bool) {
 	s.live.stopDiscovery()
 	s.live.discovery = nil
-	if result.reply.Code == "RESOURCE_EXHAUSTED" {
-		s.live.backgroundExhausted = true
-	}
 	if !more && errors.Is(result.err, context.Canceled) {
 		// Preserve a completed terminal response even when internal cancellation
 		// raced its delivery. Failed/partial responses remain explicit failures.
@@ -227,27 +248,93 @@ func (a *sessionActivities) skipPending(s *ProvisionalSummary) {
 	}
 }
 
-func (e Engine) drainActivities(ctx context.Context, s *sessionState, deadline time.Time) bool {
+// func (e Engine) drainActivities(ctx context.Context, s *sessionState, deadline time.Time) bool {
+// 	if s.live == nil {
+// 		return true
+// 	}
+// 	s.live.cancel()
+// 	s.live.skipPending(&s.summary.Provisional)
+// 	if s.live.unsafe {
+// 		return false
+// 	}
+// 	drain, cancel := context.WithDeadline(ctx, minTime(deadline, time.Now().Add(65*time.Second)))
+// 	defer cancel()
+// 	for s.live.discovery != nil || s.live.checkpoint != nil {
+// 		select {
+// 		case result := <-s.live.discovery:
+// 			e.finishDiscovery(drain, s, result, false)
+// 		case result := <-s.live.checkpoint:
+// 			e.finishCheckpoint(drain, s, result, false)
+// 		case <-drain.Done():
+// 			s.summary.Codes = append(s.summary.Codes, "BACKGROUND_CLEANUP_UNCONFIRMED")
+// 			return false
+// 		}
+// 	}
+// 	return true
+// }
+
+func (e Engine) drainActivities(
+	ctx context.Context,
+	s *sessionState,
+	deadline time.Time,
+) bool {
 	if s.live == nil {
 		return true
 	}
+
+	if s.live.captureCompleted &&
+		!s.summary.Interrupted &&
+		!s.live.unsafe &&
+		s.live.discovery != nil {
+
+		waitUntil := minTime(
+			time.Now().Add(5*time.Second),
+			deadline.Add(-65*time.Second),
+		)
+
+		if time.Now().Before(waitUntil) {
+			wait, stopWait := context.WithDeadline(ctx, waitUntil)
+
+			select {
+			case result := <-s.live.discovery:
+				e.finishDiscovery(wait, s, result, false)
+			case <-wait.Done():
+				s.summary.DiscoveryIncomplete = true
+			}
+
+			stopWait()
+		}
+	}
+
 	s.live.cancel()
 	s.live.skipPending(&s.summary.Provisional)
+
 	if s.live.unsafe {
 		return false
 	}
-	drain, cancel := context.WithDeadline(ctx, minTime(deadline, time.Now().Add(65*time.Second)))
+
+	drain, cancel := context.WithDeadline(
+		ctx,
+		minTime(deadline, time.Now().Add(65*time.Second)),
+	)
 	defer cancel()
+
 	for s.live.discovery != nil || s.live.checkpoint != nil {
 		select {
 		case result := <-s.live.discovery:
 			e.finishDiscovery(drain, s, result, false)
+
 		case result := <-s.live.checkpoint:
 			e.finishCheckpoint(drain, s, result, false)
+
 		case <-drain.Done():
-			s.summary.Codes = append(s.summary.Codes, "BACKGROUND_CLEANUP_UNCONFIRMED")
+			s.summary.Codes = append(
+				s.summary.Codes,
+				"BACKGROUND_CLEANUP_UNCONFIRMED",
+			)
 			return false
 		}
 	}
+
 	return true
 }

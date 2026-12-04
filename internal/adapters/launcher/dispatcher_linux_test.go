@@ -92,6 +92,45 @@ func TestResourceRejectionDoesNotConsumeTargetBudget(t *testing.T) {
 	}
 }
 
+func TestAdmissionExhaustionPageStillRefreshesRegisteredJobs(t *testing.T) {
+	c, info := registeredFixture()
+	c.Capture = monitor.CaptureConfig{MaxBytes: 64 << 20, CheckpointSeconds: 8}
+	c.Limits = monitor.Limits{MaxJobs: 32, MaxOperations: 4096, MaxStoreBytes: 64 << 30}
+	c.Selections = []monitor.JobSelection{{Job: info.Name, Subjects: []string{"dist/*.bin"}}}
+	d := &Dispatcher{config: c, reserved: initialReservation(c), jobs: map[string]*jobState{}, identities: map[build.Identity]string{}}
+	for i := range 4 {
+		info.Build.Identity.JobID = fmt.Sprint(21 + i)
+		admission, err := d.admit(info)
+		if err != nil {
+			t.Fatal("supported job reservation failed", err)
+		}
+		handle := fmt.Sprint("job", i)
+		d.contextBudget, d.reserved, d.batchBytes = admission.targets, d.reserved+admission.storage, admission.batchBytes
+		d.jobs[handle] = &jobState{handle: handle, info: info, binding: "UNRESOLVED_RUNNER", codes: []string{"UNRESOLVED_RUNNER"}}
+		d.identities[info.Build.Identity] = handle
+	}
+	updated := d.jobs["job0"].info
+	updated.Status, updated.RunnerID, updated.RunnerSystemID = "success", c.GitLab.RunnerID, c.GitLab.RunnerSystemID
+	start := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	end := start.Add(time.Minute)
+	updated.StartedAt, updated.FinishedAt = &start, &end
+	info.Build.Identity.JobID = "25"
+	reserved, targets, batchBytes := d.reserved, d.contextBudget, d.batchBytes
+	r := d.registerPage(FetchACK{Page: &acquire.DiscoveryPage{Jobs: []acquire.DiscoveredJob{info, updated}, NextPage: 2}}, 1)
+	if r.State != "PARTIAL" || r.Code != "RESOURCE_EXHAUSTED" || r.NextPage != 2 || len(r.Jobs) != 2 {
+		t.Fatalf("admission failure lost the valid page projection: %+v", r)
+	}
+	if r.Jobs[0].Handle != "" || r.Jobs[0].Binding != "RESOURCE_EXHAUSTED" || r.Jobs[0].Metadata.Build != info.Build {
+		t.Fatalf("rejected job was admitted or lost its identity: %+v", r.Jobs[0])
+	}
+	if r.Jobs[1].Handle != "job0" || r.Jobs[1].Binding != "MATCHED" || r.Jobs[1].Metadata != updated || d.jobs["job0"].info != updated || d.checkpointJobRevision != 1 {
+		t.Fatalf("admitted job metadata did not refresh after a rejected row: %+v", r.Jobs[1])
+	}
+	if d.reserved != reserved || d.contextBudget != targets || d.batchBytes != batchBytes || len(d.jobs) != 4 || len(d.identities) != 4 || d.fatal {
+		t.Fatal("partial admission consumed new capacity, changed known jobs or poisoned the session")
+	}
+}
+
 func TestBatchACKReservationBoundsMaximumAdmittedJobs(t *testing.T) {
 	c, info := registeredFixture()
 	c.Limits.MaxJobs = 1024

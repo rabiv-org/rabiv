@@ -43,6 +43,7 @@ type Docker interface {
 // and a telemetry witness, not active file/network policies or complete coverage.
 type CaptureConfig struct {
 	ID, HostID, BootID          string
+	HostPIDNamespace            uint32
 	Duration, InventoryInterval time.Duration
 	MaxBytes                    int64
 	MaxRecords                  int
@@ -107,6 +108,7 @@ func Capture(parent context.Context, c CaptureConfig, docker Docker, runtime Run
 		snapshot: correlate.Capture{Version: "runtime-capture/v1", CaptureID: c.ID, HostID: c.HostID, BootID: c.BootID, Window: evidence.ObservationWindow{From: start, Until: start}, Containers: []correlate.Container{}, Events: []correlate.Event{}, Gaps: []evidence.Gap{}, Diagnostics: []correlate.Diagnostic{}},
 		counts:   map[string]uint64{}, gaps: map[evidence.GapCode]bool{},
 	}
+	s.snapshot.HostPIDNamespace = c.HostPIDNamespace
 	if c.Duration <= 0 || c.Duration > time.Hour || c.InventoryInterval <= 0 || correlate.CheckCaptureLimits(c.MaxBytes, c.MaxRecords) != nil || artifact.ValidateID(c.ID) != nil || s.snapshot.Validate() != nil || c.Checkpoints != nil && !c.Checkpoints.valid() {
 		return s.snapshot, errors.New("invalid capture configuration")
 	}
