@@ -10,6 +10,7 @@ import (
 
 	input "github.com/rabiv-org/rabiv/internal/adapters/storage/input"
 	"github.com/rabiv-org/rabiv/internal/app/monitor"
+	"github.com/rabiv-org/rabiv/internal/app/verify"
 	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 )
 
@@ -62,6 +63,21 @@ func (s *Store) Read(ctx context.Context, ref artifact.ObjectReference) (monitor
 	}
 	r, err := monitor.DecodeReport(b)
 	if err != nil || r.Assessment.SessionID != s.session {
+		return r, input.ErrIntegrity
+	}
+	return r, nil
+}
+
+func (s *Store) ReadCheckpoint(ctx context.Context, ref artifact.ObjectReference) (verify.RuntimeCheckpointResult, error) {
+	if s.reader == nil {
+		return verify.RuntimeCheckpointResult{}, input.ErrUnsafe
+	}
+	b, err := s.reader.Get(ctx, ref, verify.MaxCheckpointResultBytes)
+	if err != nil {
+		return verify.RuntimeCheckpointResult{}, err
+	}
+	r, err := verify.DecodeCheckpointResult(b)
+	if err != nil || r.SessionID != s.session {
 		return r, input.ErrIntegrity
 	}
 	return r, nil

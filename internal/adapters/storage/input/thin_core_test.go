@@ -160,11 +160,16 @@ type coreInput struct {
 
 func coreFixture(t *testing.T, mode string) coreInput {
 	t.Helper()
+	job := build.Context{Identity: build.Identity{Provider: build.GitLab, Instance: "https://ci.example", ProjectID: "5", JobID: "27"}, PipelineID: "73", Source: &build.SourceRevision{RepositoryURI: "https://ci.example/project", CommitSHA: strings.Repeat("a", 40), Ref: "main"}}
+	return coreFixtureForJob(t, mode, job)
+}
+
+func coreFixtureForJob(t *testing.T, mode string, job build.Context) coreInput {
+	t.Helper()
 	ctx := t.Context()
 	fetchCollector, fetchWorker, fetchFinalizer := fixture(t), fixture(t), fixture(t)
 	work, final, captures, runtime := fixture(t), fixture(t), fixture(t), fixture(t)
 	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-	job := build.Context{Identity: build.Identity{Provider: build.GitLab, Instance: "https://ci.example", ProjectID: "5", JobID: "27"}, PipelineID: "73", Source: &build.SourceRevision{RepositoryURI: "https://ci.example/project", CommitSHA: strings.Repeat("a", 40), Ref: "main"}}
 	refs, err := ingest.FetchTo(ctx, coreCI{build: job, zip: coreZIP(t, mode)}, ingest.FetchChannels{Collector: fetchCollector, Worker: fetchWorker, Finalizer: fetchFinalizer}, "fetch", job.Identity, at, 1<<20, time.Second)
 	if err != nil {
 		t.Fatal(err)

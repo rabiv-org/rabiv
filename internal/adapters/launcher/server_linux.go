@@ -91,7 +91,7 @@ func serve(ctx context.Context, c net.Conn, admin bool, maxOperations, maxInflig
 }
 
 func (s *serving) read(ctx context.Context, maxOperations int) error {
-	for range maxOperations {
+	for used := range maxOperations {
 		var q monitor.Request
 		if err := readFrame(s.conn, monitor.MaxRequestBytes, &q); err != nil {
 			if errors.Is(err, io.EOF) || ctx.Err() != nil {
@@ -103,6 +103,12 @@ func (s *serving) read(ctx context.Context, maxOperations int) error {
 			return monitor.ErrRequest
 		}
 		s.seen[q.ID] = true
+		if admission, ok := s.executor.(interface {
+			AdmitBackground(monitor.Operation, int) bool
+		}); ok && !admission.AdmitBackground(q.Operation, maxOperations-used-1) {
+			s.reply(monitor.Reply{ID: q.ID, Session: q.Session, State: "FAILED", Code: "RESOURCE_EXHAUSTED"})
+			continue
+		}
 		if q.Operation == monitor.Cancel {
 			s.cancel(q)
 			continue

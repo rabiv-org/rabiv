@@ -19,7 +19,7 @@ import (
 func (d *Dispatcher) jobOperation(ctx context.Context, q monitor.Request) monitor.Reply {
 	d.mu.Lock()
 	j := d.jobs[q.Job]
-	if !d.opened || d.finished || d.fatal || j == nil || j.busy || d.processingBusy || d.jobsBusy >= d.config.MaxInflight {
+	if !d.opened || d.finished || d.fatal || j == nil || j.busy || d.processingBusy || d.checkpointBusy || d.jobsBusy >= d.config.MaxInflight {
 		d.mu.Unlock()
 		return fail("UNKNOWN_OR_BUSY_JOB")
 	}
@@ -181,6 +181,14 @@ func (d *Dispatcher) finalize(ctx context.Context, j *jobState, s jobState) moni
 func (d *Dispatcher) assessmentInput(s jobState) AssessmentInput {
 	selected := d.config.SelectionFor(s.info.Name)
 	q := verify.Request{SessionID: d.layout.ID, AssessmentID: "assessment-" + s.handle, WorkflowID: "workflow-" + s.handle, Build: s.info.Build, HostID: d.config.HostID, BootID: d.manager.bootID, Roles: d.config.RuntimeRoles, Sensors: d.deployment.Sensors, EvidenceRef: s.evidence, StaticApplicable: selected != nil, RecordedAt: time.Now().UTC()}
+	d.mu.Lock()
+	q.CheckpointPrefixes = slices.Clone(d.checkpointPrefixes)
+	for _, a := range d.checkpointAlerts {
+		if a.Build == s.info.Build.Identity {
+			q.CheckpointAlerts = append(q.CheckpointAlerts, a)
+		}
+	}
+	d.mu.Unlock()
 	if s.info.StartedAt != nil && s.info.FinishedAt != nil {
 		q.JobWindow = &evidence.ObservationWindow{From: *s.info.StartedAt, Until: *s.info.FinishedAt}
 	}

@@ -37,6 +37,9 @@ func NewJobReport(hash artifact.Digest, j acquire.DiscoveredJob, a verify.Assess
 	if a.SchemaVersion != "assessment/v1" || artifact.ValidateID(a.SessionID) != nil || artifact.ValidateID(a.WorkflowID) != nil || artifact.ValidateID(a.AssessmentID) != nil || !validStatus(a.Status) {
 		return r, ErrRequest
 	}
+	if validateReconciliations(a.Reconciliations) != nil {
+		return r, ErrRequest
+	}
 	status, err := operationalStatus(a.Status, codes)
 	if err != nil {
 		return r, err
@@ -108,4 +111,18 @@ func PutReport(ctx context.Context, sink acquire.Sink, id string, r JobReport) (
 		return artifact.ObjectReference{}, errors.Join(errors.New("report commit failed"), err)
 	}
 	return ref, nil
+}
+
+func validateReconciliations(outcomes []verify.AlertReconciliation) error {
+	if len(outcomes) > verify.MaxCheckpointAlerts {
+		return ErrRequest
+	}
+	seen := map[string]bool{}
+	for _, outcome := range outcomes {
+		if outcome.Validate() != nil || seen[outcome.AlertID] {
+			return ErrRequest
+		}
+		seen[outcome.AlertID] = true
+	}
+	return nil
 }

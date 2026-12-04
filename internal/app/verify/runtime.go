@@ -106,6 +106,7 @@ func verifyRuntime(ctx context.Context, source acquire.Source, q Request) runtim
 	f.available = true
 	if ctx.Err() == nil && !matchCheckpointPrefixes(ctx, record.Result.Events, q.CheckpointPrefixes) {
 		f.prefixMismatch = true
+		f.available = false
 		f.problem(AssessmentError, "CHECKPOINT_EVENT_PREFIX_MISMATCH", &m.Payload.Reference)
 	}
 	f.inspect(ctx, record, m, q)

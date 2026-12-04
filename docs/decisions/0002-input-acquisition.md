@@ -118,8 +118,36 @@ errors and UNKNOWN coverage/unauthenticated provenance. They are not DecisionRec
 or ALLOW. Report-only permissions add no channel writer or decision authority.
 
 Manual provisioning, resource envelopes, cancellation and remaining deployment
-verification are described in [secure-monitor.md](../secure-monitor.md). Early
-checkpoints/alerts are not implemented by this composition.
+verification are described in [secure-monitor.md](../secure-monitor.md). Checkpoint additions below reuse those authorities; they add no decision writer or release gate.
+
+
+## Bounded accumulated checkpoints
+
+The approved DACN extension retains one fixed-duration capture. Its receiving
+owner freezes bounded accumulated prefixes without restarting subscriptions;
+Capture publishes immutable checkpoint refs in its existing channel. Only the
+helper registers them. A fixed `evaluate_checkpoint` control operation selects
+the latest registered prefix and pinned discovery metadata; the caller cannot
+supply paths, refs, identities, commands or role properties. A single latest
+mailbox coalesces descriptors without flooding control notifications.
+
+Collector correlates all targets once into a shared runtime object. Verifier
+uses the same genuine typed runtime evaluator through an explicit provisional
+entrypoint; final terminal-window/static requirements do not change. Existing
+Capture→Collector→Verifier→Controller channels and exact-byte Store protocol are
+reused. New internal metadata/results are strict and bounded; public v1 contracts
+and Phase 2 decision authority are unchanged. Helper-pinned running-job metadata
+is a private projection of Fetch/discovery claims, not an authenticated build or
+invented terminal window. Correlation still considers excluded/unresolved epochs.
+
+One active evaluation and one pending request, finite publication/evaluation and
+write budgets, stable event/rule/job identity and final reconciliation are required.
+New metadata can re-evaluate a prefix under a new immutable evaluation identity;
+unchanged work is skipped. Finalization reserves cancellation/terminal ACK,
+operations, runtime and report capacity. Resource limits and compatibility are
+specified in [secure-monitor.md](../secure-monitor.md); these byte limits are not
+RSS or latency guarantees. Target OS and live early-alert/concurrency claims need
+separately authorized final-revision verification.
 
 ## Explicitly deferred
 

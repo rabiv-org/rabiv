@@ -119,3 +119,19 @@ func TestCheckpointPreviousLedgerAndFutureJobStartStayConservative(t *testing.T)
 		}
 	}
 }
+
+func TestCheckpointPrefixBindingFailureCannotSupportFinalRuntimeFinding(t *testing.T) {
+	source, q, final, p := checkpointFixture(t, nil)
+	early, err := EvaluateRuntimeCheckpoint(t.Context(), source, q, p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wrong := early.Prefix
+	wrong.Digest = acquire.Hash([]byte("foreign prefix"))
+	final.CheckpointPrefixes = []RuntimePrefix{wrong}
+	final.CheckpointAlerts = early.Alerts
+	a, err := Assess(t.Context(), Sources{Runtime: source}, Checks{}, final, p)
+	if err != nil || a.RuntimeStatus != AssessmentError || len(a.Rules[0].Findings) != 0 || a.Reconciliations[0].State != "UNRESOLVED" {
+		t.Fatalf("contradictory prefix became a final finding: %+v %v", a, err)
+	}
+}

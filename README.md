@@ -3,7 +3,7 @@
 Runtime-Aware Build Integrity Verification correlates CI job metadata, runtime
 observations and acquired artifact metadata. The observe-only functional core
 evaluates typed policies; a bounded monitor composes discovery, shared capture,
-isolated artifact processing and final assessments. Deployment verification of
+isolated artifact processing, provisional runtime alerts and final assessments. Deployment verification of
 this composition is a separate gate. Durable orchestration, authenticated trust
 evaluation and artifact publication remain deferred.
 

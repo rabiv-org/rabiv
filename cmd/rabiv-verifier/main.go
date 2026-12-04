@@ -18,6 +18,9 @@ import (
 )
 
 func run(ctx context.Context, args []string, out, errOut io.Writer) (err error) {
+	if len(args) > 0 && args[0] == "assess-checkpoint" {
+		return runCheckpointAssessment(ctx, args[1:], out)
+	}
 	if len(args) > 0 && args[0] == "assess" {
 		return runAssessment(ctx, args[1:], out)
 	}

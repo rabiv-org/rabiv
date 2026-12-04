@@ -3,7 +3,6 @@ package monitor
 import (
 	"context"
 	"errors"
-	"sync"
 	"time"
 
 	"github.com/rabiv-org/rabiv/internal/app/verify"
@@ -27,6 +26,9 @@ type JobSummary struct {
 	Status  verify.Status             `json:"status,omitempty"`
 	Report  *artifact.ObjectReference `json:"report,omitempty"`
 	Codes   []string                  `json:"codes"`
+	// Transient delivery to the event-loop owner. Outcomes are persisted once in
+	// the referenced JobReport, not duplicated across the bounded session summary.
+	Reconciliations []verify.AlertReconciliation `json:"-"`
 }
 
 type Summary struct {
@@ -42,6 +44,7 @@ type Summary struct {
 	Excluded             []ExcludedJob             `json:"excluded"`
 	ExcludedTruncated    bool                      `json:"excluded_details_truncated"`
 	ProvisionalAlerts    bool                      `json:"provisional_alerts"`
+	Provisional          ProvisionalSummary        `json:"provisional"`
 	CaptureRef           *artifact.ObjectReference `json:"capture_ref,omitempty"`
 	Jobs                 []JobSummary              `json:"jobs"`
 	Codes                []string                  `json:"codes"`
@@ -53,11 +56,14 @@ type ExcludedJob struct {
 }
 
 type Event struct {
-	Kind      string                    `json:"event"`
-	SessionID string                    `json:"session_id"`
-	JobID     string                    `json:"job_id,omitempty"`
-	Status    verify.Status             `json:"status,omitempty"`
-	Reference *artifact.ObjectReference `json:"reference,omitempty"`
+	Kind           string                      `json:"event"`
+	SessionID      string                      `json:"session_id"`
+	JobID          string                      `json:"job_id,omitempty"`
+	Status         verify.Status               `json:"status,omitempty"`
+	Reference      *artifact.ObjectReference   `json:"reference,omitempty"`
+	Alert          *verify.RuntimeAlert        `json:"alert,omitempty"`
+	EmittedAt      time.Time                   `json:"emitted_at"`
+	Reconciliation *verify.AlertReconciliation `json:"reconciliation,omitempty"`
 }
 
 type Engine struct {
@@ -73,6 +79,7 @@ type sessionState struct {
 	jobs    map[string]RegisteredJob
 	order   []string
 	retryAt time.Time
+	live    *sessionActivities
 }
 
 func (e Engine) Run(ctx context.Context) (Summary, artifact.ObjectReference, error) {
@@ -128,7 +135,7 @@ func (e Engine) finishSession(ctx context.Context, s *Summary, deadline time.Tim
 }
 
 func (s Summary) complete() bool {
-	if len(s.Codes) > 0 || s.DiscoveryIncomplete || s.Interrupted || len(s.Jobs) == 0 {
+	if len(s.Codes) > 0 || s.DiscoveryIncomplete || s.Interrupted || len(s.Jobs) == 0 || s.Provisional.Failed > 0 || s.Provisional.Capture != nil && s.Provisional.Capture.Failed > 0 {
 		return false
 	}
 	for _, j := range s.Jobs {
@@ -139,81 +146,28 @@ func (s Summary) complete() bool {
 	return true
 }
 
-type captureCompletion struct {
-	reply Reply
-	err   error
-}
-
-func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
-	sid := s.summary.SessionID
-	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(e.Config.Capture.DurationSeconds+75)*time.Second)
-	defer cancel()
-	ready := make(chan struct{})
-	done := make(chan captureCompletion, 1)
-	var once sync.Once
-	id := "capture-" + sid
-	go func() {
-		r, err := e.Control.Execute(captureCtx, Request{ID: id, Operation: StartCapture, Session: sid}, func(Reply) { once.Do(func() { close(ready) }) })
-		done <- captureCompletion{r, err}
-	}()
-	ticker := time.NewTicker(time.Duration(e.Config.PollSeconds) * time.Second)
-	defer ticker.Stop()
-	observing := false
-	for {
-		select {
-		case <-ready:
-			ready = nil
-			observing = true
-			e.emit(Event{Kind: "CAPTURE_READY", SessionID: sid})
-			e.poll(ctx, s)
-		case <-ticker.C:
-			if observing {
-				e.poll(ctx, s)
-			}
-		case result := <-done:
-			s.summary.CaptureRef = result.reply.Reference
-			if result.err != nil || result.reply.State != "COMPLETED" {
-				s.summary.Codes = append(s.summary.Codes, "RUNTIME_FAILED")
-			}
-			return
-		case <-ctx.Done():
-			s.summary.Interrupted = true
-			stop, stopCancel := context.WithTimeout(context.WithoutCancel(ctx), 60*time.Second)
-			_, _ = e.Control.Execute(stop, Request{Operation: Cancel, Session: sid, Target: id}, nil)
-			select {
-			case result := <-done:
-				s.summary.CaptureRef = result.reply.Reference
-			case <-stop.Done():
-				s.summary.Codes = append(s.summary.Codes, "CAPTURE_CLEANUP_UNCONFIRMED")
-			}
-			stopCancel()
-			return
-		}
-	}
-}
-
 func (e Engine) poll(ctx context.Context, s *sessionState) {
-	if time.Now().Before(s.retryAt) {
+	if s.live != nil && s.live.backgroundExhausted || time.Now().Before(s.retryAt) {
 		return
 	}
 	for page := 1; page > 0 && ctx.Err() == nil; {
 		r, err := e.Control.Execute(ctx, Request{Operation: Discover, Session: s.summary.SessionID, Page: page}, nil)
-		if err != nil || (r.State != "COMPLETED" && r.State != "PARTIAL") {
-			s.summary.DiscoveryIncomplete = true
-			s.retryAt = time.Now().Add(time.Duration(min(max(r.RetrySeconds, 0), 60)) * time.Second)
-			return
-		}
-		s.observe(r.Jobs, e.Config.Limits.MaxJobs)
-		if r.State == "PARTIAL" {
-			s.summary.DiscoveryIncomplete = true
-			return
-		}
-		if r.NextPage != 0 && (r.NextPage <= page || r.NextPage > 1000) {
-			s.summary.DiscoveryIncomplete = true
-			return
-		}
-		page = r.NextPage
+		page = e.acceptDiscovery(s, page, r, err)
 	}
+}
+
+func (e Engine) acceptDiscovery(s *sessionState, page int, r Reply, err error) int {
+	if err != nil || (r.State != "COMPLETED" && r.State != "PARTIAL") {
+		s.summary.DiscoveryIncomplete = true
+		s.retryAt = time.Now().Add(time.Duration(min(max(r.RetrySeconds, 0), 60)) * time.Second)
+		return 0
+	}
+	s.observe(r.Jobs, e.Config.Limits.MaxJobs)
+	if r.State == "PARTIAL" || r.NextPage != 0 && (r.NextPage <= page || r.NextPage > 1000) {
+		s.summary.DiscoveryIncomplete = true
+		return 0
+	}
+	return r.NextPage
 }
 
 func (s *sessionState) observe(jobs []RegisteredJob, limit int) {
@@ -255,6 +209,7 @@ func (s *sessionState) exclude(j RegisteredJob) {
 }
 
 func (e Engine) emit(event Event) {
+	event.EmittedAt = time.Now().UTC()
 	if e.Notify != nil {
 		e.Notify(event)
 	}

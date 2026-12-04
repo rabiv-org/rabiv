@@ -23,11 +23,7 @@ func runAssessment(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	c, err := in.Config()
-	if err != nil || in.Request.SessionID != in.SessionID || in.Request.HostID != c.HostID || !slices.Equal(in.Request.Roles, c.RuntimeRoles) {
-		return monitor.ErrRequest
-	}
-	selected := c.SelectionFor(in.Job.Name)
-	if (selected != nil) != in.Request.StaticApplicable || selected != nil && (in.Request.Selection == nil || !selected.Equal(*in.Request.Selection)) {
+	if err != nil || validateAssessmentInput(in, c) != nil {
 		return monitor.ErrRequest
 	}
 	pinned, err := assessmentPolicy(in)
@@ -99,4 +95,20 @@ func openAssessmentStores(in launcher.AssessmentInput) (*input.Store, *input.Sto
 		return nil, nil, nil, err
 	}
 	return r, s, o, nil
+}
+
+func validateAssessmentInput(in launcher.AssessmentInput, c monitor.Config) error {
+	if in.Request.SessionID != in.SessionID || in.Request.HostID != c.HostID || !slices.Equal(in.Request.Roles, c.RuntimeRoles) {
+		return monitor.ErrRequest
+	}
+	for _, alert := range in.Request.CheckpointAlerts {
+		if alert.ConfigDigest != in.ConfigDigest {
+			return monitor.ErrRequest
+		}
+	}
+	selected := c.SelectionFor(in.Job.Name)
+	if (selected != nil) != in.Request.StaticApplicable || selected != nil && (in.Request.Selection == nil || !selected.Equal(*in.Request.Selection)) {
+		return monitor.ErrRequest
+	}
+	return nil
 }

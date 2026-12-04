@@ -6,6 +6,7 @@ import (
 	"slices"
 
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
+	"github.com/rabiv-org/rabiv/internal/app/collect"
 	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 )
 
@@ -16,17 +17,18 @@ const MaxReplyBytes = 1 << 20
 type Operation string
 
 const (
-	OpenSession      Operation = "open_session"
-	Discover         Operation = "discover"
-	StartCapture     Operation = "start_capture"
-	FetchJob         Operation = "fetch_job"
-	ProcessCapture   Operation = "process_capture"
-	ProcessArtifacts Operation = "process_artifacts"
-	Finalize         Operation = "finalize"
-	Assess           Operation = "assess"
-	Cancel           Operation = "cancel"
-	FinishSession    Operation = "finish_session"
-	AuthCheck        Operation = "auth_check"
+	OpenSession        Operation = "open_session"
+	Discover           Operation = "discover"
+	StartCapture       Operation = "start_capture"
+	FetchJob           Operation = "fetch_job"
+	ProcessCapture     Operation = "process_capture"
+	EvaluateCheckpoint Operation = "evaluate_checkpoint"
+	ProcessArtifacts   Operation = "process_artifacts"
+	Finalize           Operation = "finalize"
+	Assess             Operation = "assess"
+	Cancel             Operation = "cancel"
+	FinishSession      Operation = "finish_session"
+	AuthCheck          Operation = "auth_check"
 )
 
 var ErrRequest = errors.New("invalid restricted operation request")
@@ -109,7 +111,7 @@ func (q Request) validateSessionControl() error {
 	if q.Target != "" || q.Page != 0 {
 		return ErrRequest
 	}
-	if !slices.Contains([]Operation{StartCapture, ProcessCapture, FinishSession}, q.Operation) || q.Job != "" {
+	if !slices.Contains([]Operation{StartCapture, ProcessCapture, EvaluateCheckpoint, FinishSession}, q.Operation) || q.Job != "" {
 		return ErrRequest
 	}
 	return nil
@@ -135,6 +137,7 @@ type Reply struct {
 	SummaryChannel string                    `json:"summary_channel,omitempty"`
 	ArtifactAccess string                    `json:"artifact_access,omitempty"`
 	RetrySeconds   int                       `json:"retry_after_seconds,omitempty"`
+	Checkpoints    *collect.CheckpointStats  `json:"checkpoints,omitempty"`
 }
 
 // Control is consumed by the nonroot engine. Execute may run concurrently;

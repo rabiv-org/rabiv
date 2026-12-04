@@ -90,7 +90,7 @@ func (m *roleManager) launch(ctx context.Context, i roleInvocation, r unitReceip
 	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8"}
 	cmd.WaitDelay = 5 * time.Second
 	cmd.Stderr = nil
-	out := &roleOutput{limit: monitor.MaxReplyBytes, operation: i.Operation, notify: notify}
+	out := &roleOutput{limit: monitor.MaxReplyBytes, operation: i.Operation, notify: notify, checkpoint: i.CheckpointNotice}
 	cmd.Stdout = out
 	if err := cmd.Start(); err != nil {
 		_ = m.receipt(r, "done")
@@ -155,6 +155,7 @@ type roleOutput struct {
 	operation    monitor.Operation
 	notify       func(monitor.Reply)
 	ready        bool
+	checkpoint   func(CheckpointNotice)
 }
 
 func (w *roleOutput) Write(p []byte) (int, error) {
@@ -176,6 +177,10 @@ func (w *roleOutput) Write(p []byte) (int, error) {
 			w.ready = true
 			if w.notify != nil {
 				w.notify(monitor.Reply{State: "READY"})
+			}
+		} else if notice, ok := decodeCheckpointNotice(line); ok {
+			if w.checkpoint != nil {
+				w.checkpoint(notice)
 			}
 		} else {
 			_, _ = w.final.Write(line)
@@ -204,6 +209,9 @@ func knownACK(op monitor.Operation, data []byte) bool {
 	case monitor.StartCapture, monitor.Assess:
 		var ref artifact.ObjectReference
 		return jsoninput.Decode(data, &ref, true) == nil && ref.Validate() == nil
+	case monitor.EvaluateCheckpoint:
+		var ack CheckpointACK
+		return jsoninput.Decode(data, &ack, true) == nil && ack.Reference.Validate() == nil
 	case monitor.Finalize:
 		var refs ingest.Finalization
 		return jsoninput.Decode(data, &refs, true) == nil && refs.Manifest.Validate() == nil && refs.Index.Validate() == nil

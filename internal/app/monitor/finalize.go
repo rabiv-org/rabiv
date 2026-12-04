@@ -12,13 +12,19 @@ func (e Engine) finalize(parent context.Context, s *sessionState) time.Time {
 	deadline := start.Add(grace)
 	ctx, cancel := context.WithDeadline(context.WithoutCancel(parent), deadline)
 	defer cancel()
-	if !s.summary.Interrupted {
-		e.postCaptureDiscovery(ctx, s, grace/12)
+	preparation, stopPreparation := context.WithDeadline(ctx, start.Add(grace/3))
+	clean := e.drainActivities(preparation, s, start.Add(grace/3))
+	if clean && !s.summary.Interrupted {
+		e.postCaptureDiscovery(preparation, s, grace/12)
 	}
+	stopPreparation()
 	s.summary.Jobs = make([]JobSummary, len(s.order))
 	for i, handle := range s.order {
 		j := s.jobs[handle]
 		s.summary.Jobs[i] = JobSummary{Handle: handle, JobID: j.Metadata.Build.Identity.JobID, Binding: j.Binding, State: "INCOMPLETE", Codes: []string{}}
+	}
+	if !clean {
+		return deadline
 	}
 	// Absolute phase ends include terminal-ACK/cleanup time. A slow acquisition
 	// cannot borrow the independently reserved runtime or assessment capacity.
@@ -42,6 +48,9 @@ func (e Engine) finalize(parent context.Context, s *sessionState) time.Time {
 	for _, row := range s.summary.Jobs {
 		if row.State == "ASSESSED" {
 			e.emit(Event{Kind: "JOB_FINAL", SessionID: s.summary.SessionID, JobID: row.JobID, Status: row.Status, Reference: row.Report})
+			for _, reconciliation := range row.Reconciliations {
+				e.emit(Event{Kind: "ALERT_RECONCILED", SessionID: s.summary.SessionID, JobID: row.JobID, Reference: row.Report, Reconciliation: &reconciliation})
+			}
 		}
 	}
 	return deadline
@@ -143,4 +152,5 @@ func (e Engine) assessJob(ctx context.Context, s *sessionState, i int) {
 		return
 	}
 	row.State, row.Status = "ASSESSED", report.Status
+	row.Reconciliations = report.Assessment.Reconciliations
 }
