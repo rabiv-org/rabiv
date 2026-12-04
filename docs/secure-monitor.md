@@ -1,0 +1,198 @@
+# Bounded observe-only monitor
+
+`rabiv` adds automated discovery/composition to the functional core, not release
+authorization or a recoverable scheduler. The four internal commands, public v1
+contracts, Phase 2 handoff and existing Worker launcher remain available. Early
+checkpoints/alerts and three-job live acceptance are a later goal. New local
+tests do not establish target OS isolation or live CI acceptance.
+
+## Commands
+
+```
+rabiv policy validate --file policy.json
+rabiv auth configure
+rabiv auth check
+rabiv auth remove
+rabiv monitor --config /etc/rabiv/config.json
+```
+
+Policy validation accepts a bounded draft and proves syntax/domain validity,
+not administrative ownership. Monitoring reads only trusted config/policy with
+root-owned nonsymlink, non-writable ancestors, pins exact bytes and rejects a
+changed config/policy between Controller and helper. Only the configured config
+path is accepted; deployment authority is fixed at `/etc/rabiv/deployment.json`.
+Examples in `deploy/examples/` need real project/runner/host IDs, sensor/exporter
+settings, selectors, paths and provisioned identities. They contain no credential.
+`configured_sensors` is a declared capability, not verified event coverage.
+
+Auth commands are administrator-only. Configure requires a controlling TTY
+(120-second entry/validation bound), disables echo and rejects empty/control/
+oversized input; neither account passwords nor tokens on argv/env are supported.
+PAT and Project Access Token use the same opaque PRIVATE-TOKEN HTTP path. Prefer
+the smallest project/token read rights that actually support discovery and
+artifacts; no token type or scope is inferred from its prefix. Access validation
+uses Fetch, not Controller. Artifact permission is reported UNVERIFIED when no
+suitable recent selected job exists, UNAVAILABLE when its download cannot be
+checked, and DENIED on an actual 401/403. These are not equivalent to VERIFIED.
+
+`systemd-creds encrypt --with-key=host --name=gitlab-api - -` receives plaintext
+only on stdin. A root-private encrypted candidate is checked via the helper and
+atomically replaces `gitlab-api.cred` only after success. Failure preserves the
+previous credential; directory-sync failure after rename is commit-uncertain.
+Only Fetch has LoadCredentialEncrypted; its fixed bootstrap checks actual IDs,
+groups and channel writers before reading the loaded file, and relays it through
+a real child pipe FD. Buffers are cleared where practical, not guaranteed secure
+zeroization. Existing loaded credentials survive replacement/removal until that
+role exits. Local removal does not revoke GitLab tokens. Revoke test/rotated tokens
+in GitLab. Candidate/staging residue after crashes is private, not an active ref.
+
+Monitor outputs escaped JSON events and a committed `summary_ref`. Exit 0 means a
+session completed and reports were read successfully; VIOLATION is successful
+detection, not a process failure. ERROR, interrupted capture, discovery gaps,
+operational failure, incomplete jobs or no tracked jobs yield nonzero. INCONCLUSIVE
+is an honest assessment, not approval. Useful committed reports/refs may accompany
+nonzero exit. Never treat an exit code or report as a release gate.
+
+## Manual provisioning and identities
+
+Linux/systemd/cgroups v2, compatible Docker/Tetragon and Syft are prerequisites;
+no installer or automatic account/service/tracing-policy setup is provided. Use
+a separately authorized lab/deployment batch. Never apply example IDs without
+checking collisions. Example UIDs/GIDs are illustrative, not compiled constants.
+All seven nonroot principals and primary GIDs must be distinct. Create dedicated
+accounts without login or unrelated supplementary groups; runtime checks reject
+extra groups/caps. Capture alone uses root-equivalent telemetry authority.
+
+| Role | Required supplementary groups | Authorized data |
+| --- | --- | --- |
+| Controller | control, report | Fixed helper operations, assessments read, summaries write |
+| Fetch | fetch_collector, fetch_worker, fetch_finalizer | GitLab/token, bounded opaque bytes; no archive parsing |
+| Capture (root) | capture_collector | Docker/Tetragon, capture write; no GitLab credential |
+| Collector | fetch_collector, capture_collector, evidence | Metadata/capture read, correlated evidence write |
+| Worker | fetch_worker, worker_finalizer | Assigned archive read, isolated workspace/result write |
+| Finalizer | fetch_finalizer, worker_finalizer, artifact | Independent snapshot/results read, artifacts/index write |
+| Verifier | evidence, artifact, report | Verified inputs read, genuine assessments write |
+| Operator | report | POSIX read-only reports, no control connection or raw evidence |
+
+Writers own staging 0700; committed directories are WriterUID:ReaderGID 2750 and
+objects WriterUID:ReaderGID 0440. Channel ancestors/configs are root-owned 0755/
+0444; no shared group has write. Stage and committed are on the same supported
+local filesystem. Audit ACLs/mounts; network/FUSE/host-shared storage is unsupported.
+The Controller is the assessment Store's exact ReaderUID. Operator can read
+committed report files with POSIX tools, but cannot use that Store API under a
+different UID. No raw Store validation is weakened to add report access.
+
+Provision the four mutable base directories in the example deployment:
+root:root state/credentials 0700; sessions/reports 0755, under trusted root-owned
+ancestors. Ensure decision root exists without changing any existing decision
+store. Install binaries root-owned, non-user-writable at reviewed absolute paths.
+Copy/adapt the three `deploy/systemd/` examples manually; match paths/groups with
+deployment JSON and audit using `systemd-analyze verify` on the target version.
+Helper needs only CHOWN/DAC_OVERRIDE/FOWNER for exclusive new layouts and uses
+PID 1 for role launches; it stays in the host netns for existing Worker preflight.
+Never grant Controller unrestricted sudo, polkit, systemd-run or Docker membership.
+
+The socket authenticates actual peer UID/primary GID before any request. DAC is
+additional protection, not the authorization decision. Root is allowed only
+auth_check. Service/foreground use the same engine; foreground must establish the
+same actual credentials (admin-run setpriv or equivalent reviewed service context),
+NoNewPrivs=1, empty capabilities and clean environment. Ordinary operator shell
+execution does not establish those properties. The service has no restart loop.
+
+## Session, references and cancellation
+
+Capture starts before discovery; INPUT_STREAMS_READY requires the existing
+supported witness. It never asserts complete coverage or zero loss. Only then
+does Fetch poll all statuses in ten-row pages, with numeric advancing cursors
+(<=1000), strict context budgets and complete instance/project/job deduplication.
+Terminal jobs finished before the session are excluded; missing runner claims are
+retained unresolved and can resolve from later actual metadata. Foreign runner
+claims are excluded, not treated as verified attribution. No timestamp is inferred.
+429/5xx retry hints are bounded to 60 seconds; every incomplete poll remains visible.
+
+After capture, bounded grace refreshes jobs for terminal metadata, then fetches
+metadata/archives and correlates the shared capture before isolated Worker
+processing/finalization. Absolute phase deadlines reserve capacity independently
+for runtime correlation and assessment: discovery ends by 1/12 of the configured
+grace, Fetch by 1/3, correlation by 1/2, static work by 3/4, assessment by 9/10,
+and session cleanup by 19/20. Summary persistence uses the remaining grace, at
+most 15 seconds. Unused earlier time is available to later phases. The default
+300-second grace and all configured limits are unchanged; a slow Fetch or scan
+can exhaust its own phase and produce a partial session earlier than before.
+Finalization retains this grace after SIGTERM, records interruption and exits
+nonzero. Report-channel initialization failure after OPEN explicitly requests
+FINISH without starting capture, preserving the original error and any
+unconfirmed-cleanup status.
+Final reports use exact committed per-job refs and the unchanged verification core.
+Runtime-only jobs do not download artifacts. Unknown/nonterminal jobs still receive
+an assessment attempt with missing refs/explicit codes. No missing producer evidence
+is fabricated. Storage/integrity failure is not converted to a fake FAILED manifest.
+
+Each connection/session has bounded operations/inflight work, registered opaque
+handles and fixed role inputs; it accepts no argv, paths, UID, env or unit properties.
+Exclusive layout creation never adopts/re-chowns a pre-existing entry. Fixed role
+units have NNP, empty caps, per-role groups, bounded resources and protected paths.
+Only Fetch gets credential/network acquisition; Worker remains the existing sandbox.
+Actual enforcement remains a target-test requirement.
+
+Cancellation is handled while operations run. Each operation deadline includes
+writer admission, work, cancellation delivery and terminal ACK, rather than
+adding a new timeout after its deadline. The client reserves up to 65 seconds
+(5 seconds for delivery and 60 for the ACK); for short budgets it reserves 80%
+of the remaining time. A cancel ACK confirms only the request, not quiescence:
+the canceled request remains registered until its terminal ACK or the bounded
+cleanup deadline. Partial refs and the original cancellation error survive.
+Missing terminal ACK closes the connection and reports unconfirmed cleanup,
+instead of reusing a possibly busy dispatcher. Very short configured grace is
+best effort and cannot guarantee real OS cleanup fits; it is not a latency SLA.
+Controller requests owned Capture
+stop without abandoning its stdout ACK; helper rechecks nonce + InvocationID before
+stopping. Partial accepted observations/refs survive where committable. Finalization
+uses its bounded grace even after user cancellation, then writes a summary. Role
+stop has at most 40 seconds plus bounded client wait; connection shutdown waits
+60 seconds. Helper lifetime includes capture + configured finalization + 300
+seconds for bounded timeout/drain/finish/report tails. Example units permit 7600
+seconds overall and 3900 seconds for Controller stop, covering supported maxima;
+these are fallbacks, not promises of successful cleanup or faster deadlines.
+
+An exclusive active marker plus flock prevents overlap. Unproven cleanup or helper
+death leaves the marker and refuses reuse. Root-private unit receipts identify
+attempts; they are not a durable workflow journal or a resumable scheduler. The
+existing Worker launcher tracks its unit internally, so helper SIGKILL/host failure
+cannot promise complete recovery. An admin must reconcile surviving units/boot and
+ownership before removing its own stale marker. Never stop a unit by name alone,
+delete unrelated resources or advertise guaranteed cleanup after SIGKILL/power loss.
+Retained inputs/reports are not automatically deleted on successful completion.
+
+## Support/resource envelope
+
+M05 defaults and limits are unchanged: 64 MiB/100,000 default; 896 MiB maximum,
+100,000 combined events/containers, 980,992 weighted scope bytes, 1 MiB aggregate
+contexts, 64 KiB/context, 1 KiB/identity, 1 GiB evidence and 1 MiB manifest. Scope
+budget may exhaust under defaults. Accepted records/loss/gaps remain; no truncation
+or total-coverage claim. Session capacity may exhaust sooner than individual objects.
+
+New defaults: 128 tracked jobs, 4096 control operations, 64 GiB logical storage
+reservation, 300 seconds finalization; max 1024/32768/1 TiB/3600 seconds respectively.
+Support refinements are not public v1 invariants. The helper reserves capture +
+one evidence object + (3 MiB+8 KiB)/operation + 12 MiB/job, then conservatively adds
+2×(128×(16+8+16+1)+8) MiB + 96 MiB per selected artifact job. This bounds independent
+snapshot copies, selected subjects, generated/supplied SBOMs, raw provenance and
+workspace slack under fixed CLI byte limits. It is a logical-byte allowance, not
+free-disk reservation, inode quota, RSS proof or protection against malicious root/
+trusted role UIDs. Infrastructure failure still fails closed.
+
+Before admitting a job, incrementally reserve its worst-case batch ACK row (actual
+Go JSON encoding, 80-byte ref ID, 64-byte code, plus 4 KiB envelope). Context refresh
+replaces its existing charge. Control requests/replies are 256 KiB/1 MiB, control
+IDs <=80 bytes, private role inputs <=2 MiB. Ten maximal discovery projections fit
+1 MiB; job reports and summary fit 2 MiB using the existing core bound plus metadata.
+Tests check actual encoders. Capacity failure is explicit, preserving accepted work.
+Excluded observations are counted (not unique-job counts); first 128 distinct
+identity/reason details are retained, with an explicit truncation flag. Capacity,
+API/pagination failures and omitted detail never imply a complete discovery claim.
+
+Runtime coverage stays UNKNOWN; event loss, unsupported sources and ambiguity are
+retained. File-write intent is not a completed write; TCP intent is not a transfer;
+digest matching is not provenance authentication or build causation. No publisher,
+genuine release ALLOW, policy ownership proof or continuous monitoring is added.

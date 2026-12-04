@@ -1,0 +1,20 @@
+{
+  "schema_version": 1,
+  "gitlab": {
+    "instance": "https://gitlab.example.com",
+    "project_id": "123",
+    "runner_id": "42",
+    "runner_system_id": "s_example",
+    "artifact_origins": []
+  },
+  "host_id": "runner-example",
+  "capture": {"duration_seconds": 720, "max_bytes": 67108864, "max_records": 100000},
+  "poll_interval_seconds": 5,
+  "max_inflight_jobs": 3,
+  "runtime_roles": ["BUILD"],
+  "policy_path": "/etc/rabiv/policy.json",
+  "artifact_selection": [{"job": "build-linux", "subjects": ["dist/*.bin"], "provenance": "artifacts-metadata.json"}],
+  "deployment_profile": "/etc/rabiv/deployment.json",
+  "report_directory": "/var/lib/rabiv-monitor/reports",
+  "limits": {"max_jobs": 128, "max_operations": 4096, "max_store_bytes": 68719476736, "finalization_seconds": 300}
+}

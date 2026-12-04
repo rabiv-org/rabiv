@@ -1,0 +1,185 @@
+//go:build linux && rabiv_vmtest
+
+package thin_test
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/rabiv-org/rabiv/internal/adapters/launcher"
+	input "github.com/rabiv-org/rabiv/internal/adapters/storage/input"
+	"github.com/rabiv-org/rabiv/internal/app/acquire"
+	"github.com/rabiv-org/rabiv/internal/app/monitor"
+	"github.com/rabiv-org/rabiv/internal/platform/process"
+)
+
+// Provisioning, service installation and live acquisition are separate approved
+// operations. This suite uses only that reviewed deployment; it creates no users
+// and never connects to Docker, Tetragon or GitLab. A valid control OPEN creates
+// one bounded empty session layout, retained with its ID for owner cleanup.
+func TestVMRestrictedControl(t *testing.T) {
+	if os.Getenv("RABIV_GOAL02_VM") != "approved-dedicated-lab" {
+		t.Skip("explicit owner-approved Ubuntu VM only")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("owner-approved root execution required")
+	}
+	osInfo, err := os.ReadFile("/etc/os-release")
+	if err != nil || !strings.Contains(string(osInfo), "ID=ubuntu") || !strings.Contains(string(osInfo), `VERSION_ID="24.04"`) {
+		t.Fatal("expected dedicated Ubuntu 24.04 target")
+	}
+	d, err := launcher.LoadDeployment(launcher.DefaultDeployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	self, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A positive allowed request is required both before and after negatives;
+	// service failure cannot masquerade as peer rejection.
+	for _, mode := range []string{"controller", "wrong-uid", "wrong-gid", "invalid-protocol", "controller"} {
+		t.Run(mode, func(t *testing.T) { runPrincipal(t, d, self, mode) })
+	}
+}
+
+func runPrincipal(t *testing.T, d launcher.Deployment, self, mode string) {
+	t.Helper()
+	p := d.Principals.Controller
+	if mode == "wrong-uid" {
+		p = d.Principals.Operator
+	}
+	if mode == "wrong-gid" {
+		p.GID = d.Principals.Operator.GID
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	args := []string{"--reuid", strconv.Itoa(p.UID), "--regid", strconv.Itoa(p.GID), "--groups", fmt.Sprintf("%d,%d", d.Groups.Control, d.Groups.Report), "--bounding-set=-all", "--inh-caps=-all", "--ambient-caps=-all", "--no-new-privs", "--", self, "-test.run=^TestVMControlProbeChild$", "-test.v"}
+	cmd := exec.CommandContext(ctx, "/usr/bin/setpriv", args...)
+	cmd.Env = []string{"PATH=/usr/bin:/bin", "LANG=C.UTF-8", "RABIV_GOAL02_PROBE=" + mode}
+	b, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(b), "--- PASS: TestVMControlProbeChild") {
+		t.Fatalf("principal probe %s: %v\n%s", mode, err, b)
+	}
+	t.Logf("%s", b)
+}
+
+func TestVMControlProbeChild(t *testing.T) {
+	mode := os.Getenv("RABIV_GOAL02_PROBE")
+	if mode == "" {
+		t.Skip("fixed parent-only probe")
+	}
+	d, err := launcher.LoadDeployment(launcher.DefaultDeployment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := d.Principals.Controller
+	if mode == "wrong-uid" {
+		p = d.Principals.Operator
+	}
+	if mode == "wrong-gid" {
+		p.GID = d.Principals.Operator.GID
+	}
+	if err := process.Check(p.UID, p.GID, []int{d.Groups.Control, d.Groups.Report}); err != nil {
+		t.Fatal("probe credentials not established", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Second)
+	defer cancel()
+	if mode == "invalid-protocol" {
+		rejectRawExecution(t, ctx, d.SocketPath)
+		return
+	}
+	c, err := launcher.Dial(ctx, d.SocketPath)
+	if err != nil {
+		t.Fatal("socket DAC/activation failed before peer authorization", err)
+	}
+	defer func() { _ = c.Close() }()
+	_, raw, policy, err := d.LoadInputs()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, err := c.Execute(ctx, monitor.Request{Operation: monitor.OpenSession, ConfigDigest: acquire.Hash(raw), PolicyDigest: policy.Reference().Digest}, nil)
+	if mode == "wrong-uid" || mode == "wrong-gid" {
+		if err == nil || ctx.Err() != nil || errors.Is(err, monitor.ErrRequest) {
+			t.Fatalf("peer rejection not demonstrated: reply=%+v error=%v deadline=%v", r, err, ctx.Err())
+		}
+		return
+	}
+	if err != nil || r.State != "COMPLETED" || r.Session == "" {
+		t.Fatalf("allowed OPEN failed: %+v %v", r, err)
+	}
+	t.Logf("retained empty session=%s", r.Session)
+	foreign, err := c.Execute(ctx, monitor.Request{Operation: monitor.Assess, Session: "foreign", Job: "foreign"}, nil)
+	if err != nil || foreign.Code != "INVALID_SESSION" {
+		t.Fatal("foreign binding was not refused", err)
+	}
+	assertControllerDenials(t, d, r.Session)
+	reader, err := input.OpenConfig(r.ReportChannel, false)
+	if err != nil {
+		t.Fatal("allowed report reader failed", err)
+	}
+	if err = reader.Close(); err != nil {
+		t.Fatal(err)
+	}
+	finished, err := c.Execute(ctx, monitor.Request{Operation: monitor.FinishSession, Session: r.Session}, nil)
+	if err != nil || finished.State != "COMPLETED" {
+		t.Fatal("finish/lock release failed", err)
+	}
+}
+
+func assertControllerDenials(t *testing.T, d launcher.Deployment, sid string) {
+	t.Helper()
+	for _, path := range []string{d.CredentialDir, filepath.Join(d.SessionRoot, sid, "capture", "committed"), filepath.Join(d.SessionRoot, sid, "fetch-collector", "committed")} {
+		f, err := os.Open(path)
+		if err == nil {
+			_ = f.Close()
+			t.Fatalf("Controller could open forbidden directory %s", path)
+		}
+		if !errors.Is(err, os.ErrPermission) {
+			t.Fatalf("expected actual DAC denial for %s, got %v", path, err)
+		}
+	}
+	if _, err := input.OpenConfig(filepath.Join(d.SessionRoot, sid, "capture.json"), false); !errors.Is(err, input.ErrUnsafe) {
+		t.Fatal("raw Store identity gate weakened", err)
+	}
+}
+
+func rejectRawExecution(t *testing.T, ctx context.Context, path string) {
+	t.Helper()
+	c, err := (&net.Dialer{}).DialContext(ctx, "unix", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = c.Close() }()
+	if err = c.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	// Bypass the client-side validator deliberately. The actual helper must
+	// refuse unknown execution fields before running a role.
+	payload := []byte(`{"version":"launcher/v1","id":"reject","operation":"exec","command":"/bin/false"}`)
+	frame := make([]byte, 4+len(payload))
+	binary.BigEndian.PutUint32(frame, uint32(len(payload)))
+	copy(frame[4:], payload)
+	if n, writeErr := c.Write(frame); writeErr != nil || n != len(frame) {
+		t.Fatal("incomplete test request", writeErr)
+	}
+	var b [1]byte
+	n, err := c.Read(b[:])
+	if n != 0 || err == nil {
+		t.Fatal("helper accepted generic execution")
+	}
+	var timeout net.Error
+	if errors.As(err, &timeout) && timeout.Timeout() {
+		t.Fatal("timeout is not evidence of protocol rejection")
+	}
+}

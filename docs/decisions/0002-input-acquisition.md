@@ -3,7 +3,7 @@
 Status: implemented for Phase 3. Owner-authorized Ubuntu VM security tests passed
 for source revision `e4e8d9e` on 2026-11-22. Owner code review remains pending.
 
-The four application binaries and ADR 0001 decision handoff remain unchanged.
+The Phase 3 baseline used four application binaries. The ADR 0001 decision handoff remains unchanged.
 Collector and Ingestor publish input claims, never decision authority. Runtime
 capture, GitLab Fetch, Worker processing and finalization are separate invocations
 with independently configured Linux identities. No scheduler/broker/service is added.
@@ -89,6 +89,37 @@ Subprocesses inherit the unit boundary; privileged VM tests must verify enforcem
 Job/subject arguments cross the launcher as bounded JSON on stdin, preserving
 Unicode, percent and dollar characters without shell/systemd argument expansion.
 There is no fixture/force/ALLOW/release CLI path.
+
+## Approved bounded-monitor composition
+
+The public `rabiv` binary now composes these invocations through the fixed helper
+in ADR 0001. Acquisition still runs with separate identities and channels. Fetch
+receives an encrypted systemd credential, then validates its writers before a
+fixed in-unit bootstrap relays plaintext through an inherited pipe to its child.
+Controller and parsing/scanning roles receive no token. Capture has a separate
+fixed native tetra exporter; readiness is the existing witness, not a coverage
+claim. No tracing policy is installed by these binaries.
+
+The admin-provisioned roots hold exclusively created session/job children and
+per-job Worker profiles/workspaces. The existing Worker launcher is reused
+unchanged and may serialize. `ProduceBatch` correlates one shared capture once
+and commits independent per-job v1 manifests. Automatic association additionally
+requires the configured Runner system-ID claim; missing/foreign labels remain
+unresolved, and all IDs/epochs still contribute to ambiguity. This consistency
+check authenticates no Docker label. M05 envelopes and default capture settings
+are unchanged. Selection/profile processing is opt-in; the original one-shot
+entrypoints remain available under their original identities.
+
+Discovery is finite in-session polling, including terminal/short jobs and numeric
+pagination. Missing timestamps remain absent. Retry, capacity, capture interruption
+and operational failures remain explicit; no durable restart/orchestration is
+introduced. Reports retain the genuine core assessment, independent acquisition
+errors and UNKNOWN coverage/unauthenticated provenance. They are not DecisionRecord
+or ALLOW. Report-only permissions add no channel writer or decision authority.
+
+Manual provisioning, resource envelopes, cancellation and remaining deployment
+verification are described in [secure-monitor.md](../secure-monitor.md). Early
+checkpoints/alerts are not implemented by this composition.
 
 ## Explicitly deferred
 

@@ -99,7 +99,9 @@ func (d Deployment) roleNetworkProperties(i roleInvocation, props []string) ([]s
 			return nil, ErrDeployment
 		}
 		props = append(props, "RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX", "LoadCredentialEncrypted=gitlab-api:"+i.CredentialPath)
-		denied = append(denied, "-/run/systemd", "-/run/dbus", "-/run/user", "-"+d.DockerSocket)
+		// /etc/resolv.conf may point into /run/systemd/resolve on Ubuntu.
+		// Mask management endpoints without hiding Fetch's required DNS data.
+		denied = append(denied, "-/run/systemd/private", "-/run/systemd/io.systemd.Manager", "-/run/dbus", "-/run/user", "-"+d.DockerSocket)
 		if strings.HasPrefix(d.TetragonAddress, "unix://") {
 			denied = append(denied, "-"+strings.TrimPrefix(d.TetragonAddress, "unix://"))
 		}
