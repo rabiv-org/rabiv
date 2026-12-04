@@ -59,9 +59,23 @@ func validateLocated(objects []LocatedObject, names []string, single *artifact.O
 	return nil
 }
 
+func (r WorkerResult) unavailableProvenanceIssue() string {
+	if r.Selection == nil {
+		return "PROVENANCE_MISSING" // Retain the legacy exact-reader profile.
+	}
+	s := r.Selection
+	if len(s.ProvenanceMatches) > 1 {
+		return "PROVENANCE_AMBIGUOUS"
+	}
+	if s.InventoryComplete && s.Request.Provenance != "" && len(s.ProvenanceMatches) == 0 {
+		return "PROVENANCE_MISSING"
+	}
+	return "" // Unconfigured locator or failed member read is not known absence.
+}
+
 func storeCandidates(ctx context.Context, out acquire.Sink, candidates []SubjectBytes, limit int64) ([]LocatedObject, error) {
-	if len(candidates) < 2 {
-		return nil, nil // The unique object uses the existing raw-reference fields.
+	if len(candidates) == 0 {
+		return nil, nil
 	}
 	objects := make([]LocatedObject, 0, len(candidates))
 	for _, c := range candidates {

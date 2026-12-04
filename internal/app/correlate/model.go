@@ -93,7 +93,7 @@ func (c Capture) Validate() error {
 		}
 	}
 	for _, v := range c.Events {
-		if err := v.validate(); err != nil {
+		if err := v.Validate(); err != nil {
 			return err
 		}
 	}
@@ -138,7 +138,8 @@ func (v Container) validate() error {
 	return nil
 }
 
-func (v Event) validate() error {
+// Validate checks normalized event syntax, not its attribution or authenticity.
+func (v Event) Validate() error {
 	if build.ValidateTime(v.At) != nil || v.Source == "" || len(v.ExecID) > MaxExecIDBytes || len(v.ParentExecID) > MaxExecIDBytes {
 		return errors.New("invalid runtime event")
 	}

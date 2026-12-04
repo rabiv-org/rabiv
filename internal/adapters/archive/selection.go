@@ -41,11 +41,12 @@ func (r Reader) ReadSelection(ctx context.Context, data []byte, q ingest.Selecti
 	if err != nil {
 		return c, err
 	}
-	if len(c.ProvenanceCandidates) == 1 {
+	if len(selection.ProvenanceMatches) == 1 {
 		c.ProvenancePresent, c.Provenance = true, c.ProvenanceCandidates[0].Bytes
 	}
 	c.SBOMCandidates, err = r.readLocated(seen, selection.SBOMMatches, r.Limits.Entry)
-	if len(c.SBOMCandidates) == 1 {
+	// Inventory determines uniqueness even when only some matches were readable.
+	if err == nil && len(selection.SBOMMatches) == 1 {
 		c.SBOMPresent, c.ExistingSBOM = true, c.SBOMCandidates[0].Bytes
 	}
 	return c, err
@@ -115,7 +116,7 @@ func (r Reader) readLocated(inventory map[string]*zip.File, names []string, limi
 	for _, name := range names {
 		data, err := r.readMember(inventory[name])
 		if err != nil || int64(len(data)) > limit {
-			return nil, ErrArchive
+			return objects, ErrArchive
 		}
 		objects = append(objects, ingest.SubjectBytes{Name: name, Bytes: data})
 	}

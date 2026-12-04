@@ -21,3 +21,26 @@ func TestForeignInspectionCannotBecomeLegacyFailureACK(t *testing.T) {
 		t.Fatalf("unbound inspection became acknowledged producer output: ref=%+v error=%v", ref, err)
 	}
 }
+
+func TestSelectedProvenanceAbsenceNeedsCompleteInventoryAndLocator(t *testing.T) {
+	for _, tc := range []struct {
+		name     string
+		complete bool
+		locator  string
+		matches  []string
+		want     string
+	}{
+		{"not_inspected", false, "claim.json", nil, ""},
+		{"not_configured", true, "", nil, ""},
+		{"known_absent", true, "claim.json", nil, "PROVENANCE_MISSING"},
+		{"read_failed", true, "claim.json", []string{"claim.json"}, ""},
+		{"ambiguous", true, "claims/*.json", []string{"claims/a.json", "claims/b.json"}, "PROVENANCE_AMBIGUOUS"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			r := WorkerResult{Selection: &SelectionResult{InventoryComplete: tc.complete, Request: Selection{Provenance: tc.locator}, ProvenanceMatches: tc.matches}}
+			if got := r.unavailableProvenanceIssue(); got != tc.want {
+				t.Fatalf("got %q want %q", got, tc.want)
+			}
+		})
+	}
+}
