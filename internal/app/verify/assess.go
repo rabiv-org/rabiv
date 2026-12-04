@@ -62,6 +62,7 @@ func Assess(ctx context.Context, sources Sources, checks Checks, request Request
 		a.Rules = append(a.Rules, result)
 	}
 	a.aggregate()
+	a.Reconciliations = reconcileRuntimeAlerts(ctx, runtime, q, pinned)
 	if err := jsonv2.MarshalWrite(&assessmentCounter{}, a, json.DefaultOptionsV1()); err != nil {
 		return a, errors.New("assessment serialization budget exceeded")
 	}
@@ -136,6 +137,8 @@ func (a *Assessment) aggregate() {
 }
 
 func (q Request) snapshot() Request {
+	q.CheckpointAlerts = cloneAlerts(q.CheckpointAlerts)
+	q.CheckpointPrefixes = slices.Clone(q.CheckpointPrefixes)
 	q.Roles = slices.Clone(q.Roles)
 	if len(q.Roles) == 0 {
 		q.Roles = []build.ContainerRole{build.RoleBuild}

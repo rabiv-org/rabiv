@@ -34,24 +34,26 @@ var ErrAssessmentRequest = errors.New("invalid functional assessment request")
 // Sensors names configured capabilities, not verified coverage. JobWindow must
 // come from actual job metadata; unknown bounds must remain nil.
 type Request struct {
-	SessionID        string                      `json:"session_id"`
-	AssessmentID     string                      `json:"assessment_id"`
-	WorkflowID       string                      `json:"workflow_id"`
-	Build            build.Context               `json:"build"`
-	HostID           string                      `json:"host_id,omitempty"`
-	BootID           string                      `json:"boot_id,omitempty"`
-	JobWindow        *evidence.ObservationWindow `json:"job_window,omitempty"`
-	Roles            []build.ContainerRole       `json:"runtime_roles"`
-	Sensors          []correlate.EventKind       `json:"configured_sensors"`
-	EvidenceRef      *artifact.ObjectReference   `json:"evidence_manifest,omitempty"`
-	ArtifactRef      *artifact.ObjectReference   `json:"artifact_manifest,omitempty"`
-	IndexRef         *artifact.ObjectReference   `json:"artifact_index,omitempty"`
-	StaticApplicable bool                        `json:"static_applicable"`
-	JobRef           *artifact.ObjectReference   `json:"job_ref,omitempty"`
-	GroupID          string                      `json:"group_id,omitempty"`
-	Selection        *ingest.Selection           `json:"selection,omitempty"`
-	RecordedAt       time.Time                   `json:"recorded_at"`
-	Limits           ReadLimits                  `json:"limits"`
+	SessionID          string                      `json:"session_id"`
+	AssessmentID       string                      `json:"assessment_id"`
+	WorkflowID         string                      `json:"workflow_id"`
+	Build              build.Context               `json:"build"`
+	HostID             string                      `json:"host_id,omitempty"`
+	BootID             string                      `json:"boot_id,omitempty"`
+	JobWindow          *evidence.ObservationWindow `json:"job_window,omitempty"`
+	Roles              []build.ContainerRole       `json:"runtime_roles"`
+	Sensors            []correlate.EventKind       `json:"configured_sensors"`
+	EvidenceRef        *artifact.ObjectReference   `json:"evidence_manifest,omitempty"`
+	ArtifactRef        *artifact.ObjectReference   `json:"artifact_manifest,omitempty"`
+	IndexRef           *artifact.ObjectReference   `json:"artifact_index,omitempty"`
+	StaticApplicable   bool                        `json:"static_applicable"`
+	JobRef             *artifact.ObjectReference   `json:"job_ref,omitempty"`
+	GroupID            string                      `json:"group_id,omitempty"`
+	Selection          *ingest.Selection           `json:"selection,omitempty"`
+	RecordedAt         time.Time                   `json:"recorded_at"`
+	Limits             ReadLimits                  `json:"limits"`
+	CheckpointAlerts   []RuntimeAlert              `json:"checkpoint_alerts,omitempty"`
+	CheckpointPrefixes []RuntimePrefix             `json:"checkpoint_prefixes,omitempty"`
 }
 
 type ReadLimits struct {
@@ -75,7 +77,7 @@ func (l ReadLimits) defaults() ReadLimits {
 
 func (q Request) validate(p policy.Pinned) error {
 	var budget correlate.TargetBudget
-	if !p.Valid() || budget.Add(q.Build) != nil || q.Build.Validate() != nil || build.ValidateTime(q.RecordedAt) != nil || q.Limits.SBOM > 64<<20 {
+	if !p.Valid() || budget.Add(q.Build) != nil || q.Build.Validate() != nil || build.ValidateTime(q.RecordedAt) != nil || q.Limits.SBOM > 64<<20 || validateAlertLedger(q.CheckpointAlerts, q, p) != nil || validateCheckpointPrefixes(q.CheckpointPrefixes) != nil {
 		return ErrAssessmentRequest
 	}
 	for _, id := range []string{q.SessionID, q.AssessmentID, q.WorkflowID} {
@@ -226,6 +228,7 @@ type Assessment struct {
 	Rules             []RuleResult                `json:"rules"`
 	Problems          []Problem                   `json:"problems"`
 	Limitations       []string                    `json:"limitations"`
+	Reconciliations   []AlertReconciliation       `json:"alert_reconciliations,omitempty"`
 }
 
 func rank(s Status) int {
