@@ -37,43 +37,65 @@ type BatchRequest struct {
 // job gets an independently committed v1 manifest, not a duplicate event array.
 // Store failures remain errors and partial ACKs; no producer failure is invented.
 func ProduceBatch(ctx context.Context, source acquire.Source, sink acquire.Sink, q BatchRequest) ([]ProducedEvidence, error) {
-	if q.MaxCapture <= 0 || q.MaxCapture > correlate.MaxCaptureBytes || artifact.ValidateID(q.RunnerSystemID) != nil || artifact.ValidateID(q.HostID) != nil || artifact.ValidateID(q.BootID) != nil {
-		return nil, errors.New("invalid batch capture envelope")
-	}
-	complete, err := validateTargets(q.Targets, q.ID, q.At)
+	c, r, shared, err := produceRuntime(ctx, source, sink, q, correlate.MaxEvidenceBytes)
 	if err != nil {
 		return nil, err
 	}
+	return writeBatch(ctx, sink, q.Targets, c, r, shared, q.At)
+}
+
+// ProduceCheckpoint stores one shared correlated prefix without duplicating
+// per-job manifests. The internal checkpoint envelope binds its target metadata.
+func ProduceCheckpoint(ctx context.Context, source acquire.Source, sink acquire.Sink, q BatchRequest) (artifact.ObjectReference, error) {
+	if q.MaxCapture > MaxCheckpointCaptureBytes {
+		return artifact.ObjectReference{}, correlate.ErrEnvelope
+	}
+	_, _, ref, err := produceRuntime(ctx, source, sink, q, MaxCheckpointEvidenceBytes)
+	return ref, err
+}
+
+func produceRuntime(ctx context.Context, source acquire.Source, sink acquire.Sink, q BatchRequest, outputLimit int64) (correlate.Capture, correlate.Result, artifact.ObjectReference, error) {
 	var c correlate.Capture
 	var r correlate.Result
 	var shared artifact.ObjectReference
+	if q.MaxCapture <= 0 || q.MaxCapture > correlate.MaxCaptureBytes || artifact.ValidateID(q.RunnerSystemID) != nil || artifact.ValidateID(q.HostID) != nil || artifact.ValidateID(q.BootID) != nil {
+		return c, r, shared, errors.New("invalid batch capture envelope")
+	}
+	complete, err := validateTargets(q.Targets, q.ID, q.At)
+	if err != nil {
+		return c, r, shared, err
+	}
 	if len(complete) > 0 {
 		if q.Capture.Validate() != nil {
-			return nil, errors.New("invalid batch capture reference")
+			return c, r, shared, errors.New("invalid batch capture reference")
 		}
 		data, err := source.Get(ctx, q.Capture, q.MaxCapture)
 		if err != nil {
-			return nil, err
+			return c, r, shared, err
 		}
-		c, r, err = correlate.DecodeAndResolveOnRunner(data, q.MaxCapture, complete, q.RunnerSystemID)
+		recordLimit, diagnosticLimit := correlate.MaxCaptureRecords, correlate.MaxDiagnosticRecords
+		if outputLimit == MaxCheckpointEvidenceBytes {
+			recordLimit, diagnosticLimit = MaxCheckpointRecords, MaxCheckpointDiagnostics
+		}
+		c, r, err = correlate.DecodeAndResolveBoundedOnRunner(data, q.MaxCapture, complete, q.RunnerSystemID, recordLimit, diagnosticLimit)
 		if err != nil {
-			return nil, err
+			return c, r, shared, err
 		}
 		if c.HostID != q.HostID || c.BootID != q.BootID {
-			return nil, errors.New("capture host or boot binding mismatch")
+			return c, r, shared, errors.New("capture host or boot binding mismatch")
 		}
 		uncertainty := correlate.DescribeUncertainty(c, complete, q.RunnerSystemID)
 		if err := uncertainty.Validate(r); err != nil {
-			return nil, err
+			return c, r, shared, err
 		}
-		shared, err = putObject(ctx, sink, q.ID, correlate.MaxEvidenceBytes, func(w io.Writer) error {
+		shared, err = putObject(ctx, sink, q.ID, outputLimit, func(w io.Writer) error {
 			return encodeRuntimeEvidence(ctx, w, q.Capture, r, &uncertainty)
 		})
 		if err != nil {
-			return nil, err
+			return c, r, shared, err
 		}
 	}
-	return writeBatch(ctx, sink, q.Targets, c, r, shared, q.At)
+	return c, r, shared, nil
 }
 
 func validateTargets(targets []Target, id string, at time.Time) ([]build.Context, error) {
