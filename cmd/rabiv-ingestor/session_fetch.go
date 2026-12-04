@@ -167,6 +167,9 @@ func runFetchSessionChild(ctx context.Context, args []string, out io.Writer) err
 	if operationErr != nil && ack.Code == "" {
 		ack.Code = apiFailureCode(operationErr)
 	}
+	if delay, retry := gitlab.RetryDelay(operationErr); retry {
+		ack.RetrySeconds = int(delay / time.Second)
+	}
 	return errors.Join(operationErr, json.NewEncoder(out).Encode(ack))
 }
 

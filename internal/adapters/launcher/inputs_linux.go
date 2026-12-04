@@ -89,6 +89,21 @@ type FetchACK struct {
 	Refs           *ingest.FetchRefs      `json:"refs,omitempty"`
 	Code           string                 `json:"code,omitempty"`
 	ArtifactAccess string                 `json:"artifact_access,omitempty"`
+	RetrySeconds   int                    `json:"retry_after_seconds,omitempty"`
+}
+
+type FinalizationInput struct {
+	InputHeader
+	Job           acquire.DiscoveredJob     `json:"job"`
+	ID            string                    `json:"id"`
+	WorkflowID    string                    `json:"workflow_id"`
+	GroupID       string                    `json:"group_id"`
+	FetchChannel  string                    `json:"fetch_channel"`
+	WorkerChannel string                    `json:"worker_channel"`
+	OutputChannel string                    `json:"output_channel"`
+	JobRef        artifact.ObjectReference  `json:"job_ref"`
+	WorkerRef     *artifact.ObjectReference `json:"worker_ref,omitempty"`
+	Selection     ingest.Selection          `json:"selection"`
 }
 
 func (h InputHeader) Config() (monitor.Config, error) {

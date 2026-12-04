@@ -8,6 +8,10 @@ import (
 	"github.com/rabiv-org/rabiv/internal/domain/build"
 )
 
+// DiscoveryPageSize keeps ten bounded 64 KiB contexts and escaped lifecycle
+// metadata below the private 1 MiB ACK envelope.
+const DiscoveryPageSize = 10
+
 // DiscoveredJob contains allowlisted CI claims, not authenticated host attribution.
 // Missing API timestamps remain nil, including for terminal and very short jobs.
 type DiscoveredJob struct {
