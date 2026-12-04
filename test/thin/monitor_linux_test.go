@@ -13,6 +13,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -119,6 +120,7 @@ func TestVMControlProbeChild(t *testing.T) {
 		t.Fatalf("allowed OPEN failed: %+v %v", r, err)
 	}
 	t.Logf("retained empty session=%s", r.Session)
+	assertSessionChannelMetadata(t, d, r.Session)
 	foreign, err := c.Execute(ctx, monitor.Request{Operation: monitor.Assess, Session: "foreign", Job: "foreign"}, nil)
 	if err != nil || foreign.Code != "INVALID_SESSION" {
 		t.Fatal("foreign binding was not refused", err)
@@ -134,6 +136,56 @@ func TestVMControlProbeChild(t *testing.T) {
 	finished, err := c.Execute(ctx, monitor.Request{Operation: monitor.FinishSession, Session: r.Session}, nil)
 	if err != nil || finished.State != "COMPLETED" {
 		t.Fatal("finish/lock release failed", err)
+	}
+}
+
+func assertSessionChannelMetadata(t *testing.T, d launcher.Deployment, sid string) {
+	t.Helper()
+	session, report := filepath.Join(d.SessionRoot, sid), filepath.Join(d.ReportRoot, sid)
+	entries, err := os.ReadDir(session)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var jobs []string
+	for _, entry := range entries {
+		if entry.IsDir() && strings.HasPrefix(entry.Name(), "j-") {
+			jobs = append(jobs, filepath.Join(session, entry.Name()))
+		}
+	}
+	if len(jobs) != 1 {
+		t.Fatalf("OPEN must create one bootstrap job, got %d", len(jobs))
+	}
+	p, g := d.Principals, d.Groups
+	for _, channel := range []struct {
+		path   string
+		writer launcher.Principal
+		group  int
+	}{
+		{filepath.Join(session, "capture"), launcher.Principal{}, g.CaptureCollector},
+		{filepath.Join(session, "fetch-collector"), p.Fetch, g.FetchCollector},
+		{filepath.Join(session, "evidence"), p.Collector, g.Evidence},
+		{filepath.Join(session, "artifacts"), p.Finalizer, g.Artifact},
+		{filepath.Join(report, "assessments"), p.Verifier, g.Report},
+		{filepath.Join(report, "summary"), p.Controller, g.Report},
+		{filepath.Join(jobs[0], "fetch-worker"), p.Fetch, g.FetchWorker},
+		{filepath.Join(jobs[0], "fetch-finalizer"), p.Fetch, g.FetchFinalizer},
+		{filepath.Join(jobs[0], "worker-result"), p.Worker, g.WorkerFinalizer},
+	} {
+		assertDirectoryMetadata(t, channel.path, launcher.Principal{}, 0755)
+		assertDirectoryMetadata(t, filepath.Join(channel.path, "staging"), channel.writer, 0700)
+		assertDirectoryMetadata(t, filepath.Join(channel.path, "committed"), launcher.Principal{UID: channel.writer.UID, GID: channel.group}, 02750)
+	}
+}
+
+func assertDirectoryMetadata(t *testing.T, path string, p launcher.Principal, mode uint32) {
+	t.Helper()
+	info, err := os.Lstat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := info.Sys().(*syscall.Stat_t)
+	if !info.IsDir() || s.Uid != uint32(p.UID) || s.Gid != uint32(p.GID) || s.Mode&07777 != mode {
+		t.Fatalf("directory %s uid=%d gid=%d mode=%#o; expected uid=%d gid=%d mode=%#o", path, s.Uid, s.Gid, s.Mode, p.UID, p.GID, mode)
 	}
 }
 

@@ -16,9 +16,10 @@ import (
 )
 
 type runtimeRecord struct {
-	Version    string                   `json:"version"`
-	CaptureRef artifact.ObjectReference `json:"capture_ref"`
-	Result     correlate.Result         `json:"result"`
+	Version     string                        `json:"version"`
+	CaptureRef  artifact.ObjectReference      `json:"capture_ref"`
+	Result      correlate.Result              `json:"result"`
+	Uncertainty *correlate.UncertaintyContext `json:"uncertainty,omitempty"`
 }
 
 type runtimeObservation struct {
@@ -35,6 +36,8 @@ type runtimeFacts struct {
 	references    []artifact.ObjectReference
 	observed      bool
 	available     bool
+	scoped        bool
+	candidates    []runtimeObservation
 }
 
 func (f *runtimeFacts) problem(status Status, code string, ref *artifact.ObjectReference) {
@@ -115,7 +118,12 @@ func producerStatus(f *v1.Failure) Status {
 
 func (f *runtimeFacts) inspect(ctx context.Context, record runtimeRecord, m v1.EvidenceManifest, q Request) {
 	p := m.Payload
-	for _, gap := range p.Gaps {
+	f.scoped = record.Uncertainty != nil
+	gaps := p.Gaps
+	if f.scoped {
+		gaps = record.Uncertainty.GapsFor(q.Build.Identity, q.Roles)
+	}
+	for _, gap := range gaps {
 		f.problem(Inconclusive, string(gap.Code), &p.Reference)
 	}
 	if m.State != v1.Finalized {
@@ -181,7 +189,7 @@ func (f *runtimeFacts) selectEvents(ctx context.Context, events []correlate.Attr
 			continue
 		}
 		if a.Resolution != "MATCHED" {
-			f.problem(Inconclusive, "UNRESOLVED_RUNTIME_CANDIDATE", f.summary.Object)
+			f.unresolved(runtimeObservation{row: a, index: i}, q)
 			continue
 		}
 		scope, target := scopes[a.ScopeID]
@@ -205,12 +213,23 @@ func (f *runtimeFacts) selectEvents(ctx context.Context, events []correlate.Attr
 	}
 }
 
+func (f *runtimeFacts) unresolved(observation runtimeObservation, q Request) {
+	if !f.scoped {
+		f.problem(Inconclusive, "UNRESOLVED_RUNTIME_CANDIDATE", f.summary.Object)
+		return
+	}
+	at := observation.row.Event.At
+	if !outsideWindow(at, q.JobWindow) && !outsideWindow(at, f.summary.Window) {
+		f.candidates = append(f.candidates, observation)
+	}
+}
+
 func (f *runtimeFacts) usableSource(a *correlate.AttributedEvent) bool {
 	if a.Event.Source != "TETRAGON" || a.Event.Kind == correlate.Unsupported {
 		f.problem(Inconclusive, "UNSUPPORTED_RUNTIME_SOURCE_OR_KIND", f.summary.Object)
 		return false
 	}
-	if !a.ProcessObserved {
+	if !f.scoped && !a.ProcessObserved {
 		f.problem(Inconclusive, "PROCESS_LINKAGE_UNAVAILABLE", f.summary.Object)
 	}
 	return true

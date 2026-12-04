@@ -37,6 +37,6 @@ func runCaptureSession(ctx context.Context, args []string, out io.Writer) error 
 	if err != nil {
 		return err
 	}
-	captureErr := captureSource(ctx, o, export.Pipe, sink, out)
+	captureErr := captureSource(ctx, o, export, sink, out)
 	return errors.Join(captureErr, export.Close())
 }

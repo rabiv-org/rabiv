@@ -121,7 +121,9 @@ func (d *Dispatcher) Execute(ctx context.Context, q monitor.Request, notify func
 	valid := d.opened && !d.finished && !d.fatal && q.Session == d.layout.ID
 	d.mu.Unlock()
 	if !valid {
-		return fail("INVALID_SESSION")
+		r := fail("INVALID_SESSION")
+		r.Session = q.Session
+		return r
 	}
 	var r monitor.Reply
 	switch q.Operation {

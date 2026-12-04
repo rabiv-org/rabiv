@@ -3,6 +3,8 @@ package launcher
 import (
 	"context"
 	"errors"
+	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -43,7 +45,7 @@ func TestFixedRolePropertiesPreserveIdentityAndSecretBoundaries(t *testing.T) {
 			}
 			p[key] = value
 		}
-		if p["NoNewPrivileges"] != "yes" || p["CapabilityBoundingSet"] != "" || !strings.Contains(p["InaccessiblePaths"], d.CredentialDir) || !strings.Contains(p["InaccessiblePaths"], d.DecisionRoot) {
+		if p["NoNewPrivileges"] != "yes" || p["CapabilityBoundingSet"] != "" || p["RestrictSUIDSGID"] != "yes" || !strings.Contains(p["InaccessiblePaths"], d.CredentialDir) || !strings.Contains(p["InaccessiblePaths"], d.DecisionRoot) {
 			t.Fatal("missing privilege restrictions")
 		}
 		credentialRole := op == monitor.Discover || op == monitor.FetchJob || op == monitor.AuthCheck
@@ -94,6 +96,23 @@ func TestFetchKeepsResolverDataWithoutExposingSystemdControlSockets(t *testing.T
 		}
 		if !found {
 			t.Fatal("missing systemd control denial", control)
+		}
+	}
+}
+
+func TestCaptureKeepsSystemdRuntimeAndControlDenials(t *testing.T) {
+	d := deploymentFixture()
+	props, err := d.roleProperties(invocationFixture(monitor.StartCapture), 180)
+	if err != nil {
+		t.Fatal(err)
+	}
+	denied := strings.Join([]string{d.CredentialDir, d.DecisionRoot, "-/run/systemd/private", "-/run/systemd/io.systemd.Manager", "-/run/dbus", "-/run/user"}, " ")
+	if !slices.Contains(props, "InaccessiblePaths="+denied) {
+		t.Fatalf("Capture must preserve runtime setup and deny credentials, decisions and management endpoints: %v", props)
+	}
+	for _, expected := range []string{"User=0", "Group=0", "SupplementaryGroups=" + strconv.Itoa(d.Groups.CaptureCollector), "NoNewPrivileges=yes", "CapabilityBoundingSet=", "AmbientCapabilities="} {
+		if !slices.Contains(props, expected) {
+			t.Fatalf("Capture identity or privilege restriction changed: missing %s", expected)
 		}
 	}
 }
