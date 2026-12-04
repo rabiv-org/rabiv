@@ -124,7 +124,22 @@ func DecodeAndResolve(data []byte, limit int64, targets []build.Context) (Captur
 	if err != nil {
 		return c, Result{}, err
 	}
-	r, err := resolve(c, targets)
+	r, err := resolve(c, targets, "")
+	return c, r, err
+}
+
+// DecodeAndResolveOnRunner adds the configured runner-manager consistency check
+// for automated sessions. All IDs/epochs remain in the ambiguity index, including
+// ones with missing or different runner claims. Matching is not authentication.
+func DecodeAndResolveOnRunner(data []byte, limit int64, targets []build.Context, runner string) (Capture, Result, error) {
+	if artifact.ValidateID(runner) != nil {
+		return Capture{}, Result{}, errors.New("invalid expected runner manager")
+	}
+	c, err := DecodeCapture(data, limit)
+	if err != nil {
+		return c, Result{}, err
+	}
+	r, err := resolve(c, targets, runner)
 	return c, r, err
 }
 

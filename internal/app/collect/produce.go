@@ -142,20 +142,30 @@ func writeJSON(w io.Writer, value any) error {
 }
 
 func evidenceBundle(c correlate.Capture, r correlate.Result, job build.Identity, ref artifact.ObjectReference) *evidence.Bundle {
-	p := &evidence.Bundle{Reference: ref, Scopes: []build.ExecutionScope{}, Observations: []evidence.ScopeObservation{}, ObservationWindow: &c.Window, Coverage: evidence.ObservationCoverage{Status: evidence.CoverageUnknown}, EventLoss: evidence.EventLoss{Status: evidence.LossUnknown}, Gaps: append([]evidence.Gap{}, r.Gaps...)}
-	p.EventLoss = captureLoss(c)
 	counts := map[string]uint64{}
 	for _, e := range r.Events {
 		if e.Resolution == "MATCHED" {
 			counts[e.ScopeID]++
 		}
 	}
-	for _, s := range r.Scopes {
+	return bundleForScopes(c, r.Gaps, scopesForJob(r.Scopes, job), ref, counts, captureLoss(c))
+}
+
+func scopesForJob(scopes []correlate.Scope, job build.Identity) []build.ExecutionScope {
+	selected := []build.ExecutionScope{}
+	for _, s := range scopes {
 		if s.Build == job {
-			p.Scopes = append(p.Scopes, s.Execution)
-			if n := counts[s.Execution.ScopeID]; n > 0 {
-				p.Observations = append(p.Observations, evidence.ScopeObservation{ScopeID: s.Execution.ScopeID, EventSource: "TETRAGON", EventCount: &n})
-			}
+			selected = append(selected, s.Execution)
+		}
+	}
+	return selected
+}
+
+func bundleForScopes(c correlate.Capture, gaps []evidence.Gap, scopes []build.ExecutionScope, ref artifact.ObjectReference, counts map[string]uint64, loss evidence.EventLoss) *evidence.Bundle {
+	p := &evidence.Bundle{Reference: ref, Scopes: scopes, Observations: []evidence.ScopeObservation{}, ObservationWindow: &c.Window, Coverage: evidence.ObservationCoverage{Status: evidence.CoverageUnknown}, EventLoss: loss, Gaps: append([]evidence.Gap{}, gaps...)}
+	for _, s := range scopes {
+		if n := counts[s.ScopeID]; n > 0 {
+			p.Observations = append(p.Observations, evidence.ScopeObservation{ScopeID: s.ScopeID, EventSource: "TETRAGON", EventCount: &n})
 		}
 	}
 	if (len(p.Scopes) == 0 || len(p.Observations) == 0) && !slices.Contains(p.Gaps, evidence.Gap{Code: evidence.UnresolvedScope}) {

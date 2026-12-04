@@ -49,15 +49,7 @@ func runCapture(ctx context.Context, args []string, out io.Writer) error {
 	if e != nil {
 		return e
 	}
-	actualBoot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if e != nil {
-		return errors.New("kernel boot identity unavailable")
-	}
-	value := strings.TrimSpace(string(actualBoot))
-	if o.capture.BootID != "" && o.capture.BootID != value {
-		return errors.New("configured boot identity differs from running kernel")
-	}
-	sink, e := input.OpenConfig(o.channel, true)
+	sink, boot, e := prepareCapture(o)
 	if e != nil {
 		return e
 	}
@@ -70,6 +62,27 @@ func runCapture(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("invalid export descriptor")
 	}
 	defer func() { _ = source.Close() }()
+	o.capture.BootID = boot
+	return captureSource(ctx, o, source, sink, out)
+}
+
+// Role/channel preflight precedes opening a telemetry source in both entrypoints.
+func prepareCapture(o captureOptions) (*input.Store, string, error) {
+	actualBoot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if e != nil {
+		return nil, "", errors.New("kernel boot identity unavailable")
+	}
+	value := strings.TrimSpace(string(actualBoot))
+	if o.capture.BootID != "" && o.capture.BootID != value {
+		return nil, "", errors.New("configured boot identity differs from running kernel")
+	}
+	sink, e := input.OpenConfig(o.channel, true)
+	return sink, value, e
+}
+
+// source is the same os.File owned by its entrypoint/exporter. Stream shutdown
+// closes that object, not a second wrapper around a potentially reused FD number.
+func captureSource(ctx context.Context, o captureOptions, source *os.File, sink *input.Store, out io.Writer) error {
 	stream, e := tetragon.NewStream(source, 1<<20)
 	if e != nil {
 		return e
@@ -79,7 +92,6 @@ func runCapture(ctx context.Context, args []string, out io.Writer) error {
 		return e
 	}
 	defer engine.Close()
-	o.capture.BootID = value
 	o.capture.Ready = func() {
 		_, _ = fmt.Fprintln(out, `{"capture":"INPUT_STREAMS_READY","coverage":"UNKNOWN","event_loss":"UNKNOWN"}`)
 	}
