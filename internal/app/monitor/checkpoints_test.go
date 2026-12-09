@@ -273,7 +273,7 @@ func TestCheckpointOperationalFailuresDoNotClaimCompleteSession(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			s := Summary{Provisional: tc.stats, Jobs: []JobSummary{{State: "ASSESSED", Status: verify.Violation}}}
-			if s.complete() != tc.want || s.Jobs[0].Status != verify.Violation {
+			if s.Complete() != tc.want || s.Jobs[0].Status != verify.Violation {
 				t.Fatalf("provisional failure/limitation changed final finding or completion: %+v", s)
 			}
 		})

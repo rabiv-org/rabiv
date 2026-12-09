@@ -57,6 +57,8 @@ func (s *sessionState) recordCaptureCompletion(result operationCompletion) {
 
 func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
 	nominalEnd := time.Now().Add(time.Duration(e.Config.Capture.DurationSeconds) * time.Second)
+	nominalStart := nominalEnd.Add(-time.Duration(e.Config.Capture.DurationSeconds) * time.Second)
+	e.observe(Observation{SessionID: s.summary.SessionID, NominalStart: &nominalStart, NominalEnd: &nominalEnd, DurationSeconds: e.Config.Capture.DurationSeconds})
 	captureCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), time.Duration(e.Config.Capture.DurationSeconds+75)*time.Second)
 	defer cancel()
 	ready, done := e.startCapture(captureCtx, s.summary.SessionID)
@@ -79,6 +81,8 @@ func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
 			checkpoints, end, stopTimers = checkpointTimers(e.Config.Capture)
 			s.summary.Provisional.Enabled = checkpoints != nil
 			e.emit(Event{Kind: "CAPTURE_READY", SessionID: s.summary.SessionID})
+			isReady := true
+			e.observe(Observation{SessionID: s.summary.SessionID, Phase: "CAPTURING", Ready: &isReady, Checkpoints: &s.summary.Provisional})
 			e.startDiscovery(ctx, s, 1)
 		case <-poll.C:
 			if ready == nil {
@@ -96,15 +100,18 @@ func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
 			if s.live.unsafe {
 				s.summary.Interrupted = true
 				e.cancelCapture(ctx, s, done)
+				e.observeCapture(s, operationCompletion{})
 				return
 			}
 		case result := <-done:
 			s.recordCaptureCompletion(result)
+			e.observeCapture(s, result)
 			return
 		case <-ctx.Done():
 			s.summary.Interrupted = true
 			s.live.cancel()
 			e.cancelCapture(ctx, s, done)
+			e.observeCapture(s, operationCompletion{})
 			return
 		}
 	}

@@ -28,6 +28,7 @@ RestrictSUIDSGID=yes
 LockPersonality=yes
 RestrictAddressFamilies=AF_UNIX
 ReadWritePaths=/var/lib/rabiv-monitor/reports
+ReadWritePaths=-/run/rabiv-presentation/live
 InaccessiblePaths=/var/lib/rabiv-monitor/credentials /var/lib/rabiv-monitor/state /var/lib/rabiv/decisions -/run/docker.sock -/run/tetragon
 MemoryMax=256M
 MemorySwapMax=0
