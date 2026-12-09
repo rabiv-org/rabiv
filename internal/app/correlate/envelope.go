@@ -21,8 +21,8 @@ const (
 	MaxTargetBytes       int64 = 1 << 20
 	MaxManifestBytes     int64 = 1 << 20
 	MaxEvidenceBytes           = acquire.MaxObjectBytes
-	// Capture's terminal metadata needs at most 1354 bytes today. Reserving
-	// 4096 keeps interruption/loss reports possible after the last admission.
+	// Reserve the bounded header (including the optional host namespace) and
+	// terminal interruption/loss reports after the last record admission.
 	CaptureReserveBytes int64 = 4096
 	// A selected build is written once; all potential epochs share the rest.
 	ScopeBudgetBytes int64 = MaxManifestBytes - MaxContextBytes - 2048
@@ -75,6 +75,12 @@ type CaptureBudget struct {
 	records, diagnostics int
 	scopes               int64
 	epochs               map[budgetEpoch]int64
+}
+
+// Usage returns conservative admission totals without rescanning observations.
+// Bytes include the reserved terminal metadata and a delimiter for every row.
+func (b *CaptureBudget) Usage() (bytes int64, records, diagnostics int) {
+	return b.bytes.used, b.records, b.diagnostics
 }
 
 // NewCaptureBudget reserves terminal metadata during live capture, or the
@@ -211,6 +217,21 @@ func checkCaptureEnvelope(c Capture, limit int64) error {
 // TargetBudget bounds metadata before accumulation. It does not establish job
 // authenticity, completeness or uniqueness; correlation retains those checks.
 type TargetBudget struct{ used int64 }
+
+// Replace updates one previously admitted context when CI supplies additional
+// metadata. It does not change attribution; rejection leaves the budget intact.
+func (b *TargetBudget) Replace(old, next build.Context) error {
+	n, err := encodedSize(old, MaxContextBytes)
+	if err != nil || n > b.used {
+		return ErrEnvelope
+	}
+	candidate := TargetBudget{used: b.used - n}
+	if err = candidate.Add(next); err != nil {
+		return err
+	}
+	*b = candidate
+	return nil
+}
 
 func (b *TargetBudget) Add(c build.Context) error {
 	// Reject long strings before asking an encoder to buffer them.

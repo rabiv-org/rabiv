@@ -44,20 +44,21 @@ const (
 // Event excludes process arguments, environment, credentials and payload bytes.
 // ExecID is the source's process identity; PID alone is never a correlation key.
 type Event struct {
-	Kind               EventKind `json:"kind"`
-	NativeKind         string    `json:"native_kind,omitempty"`
-	LossCount          *uint64   `json:"loss_count,omitempty"`
-	At                 time.Time `json:"at"`
-	Source             string    `json:"source"`
-	ContainerID        string    `json:"container_id,omitempty"`
-	ExecID             string    `json:"exec_id,omitempty"`
-	ParentExecID       string    `json:"parent_exec_id,omitempty"`
-	PID                uint32    `json:"pid,omitempty"`
-	Binary             string    `json:"binary,omitempty"`
-	FilePath           string    `json:"file_path,omitempty"`
-	WriteMask          uint32    `json:"write_mask,omitempty"`
-	DestinationAddress string    `json:"destination_address,omitempty"`
-	DestinationPort    uint16    `json:"destination_port,omitempty"`
+	Kind               EventKind    `json:"kind"`
+	NativeKind         string       `json:"native_kind,omitempty"`
+	LossCount          *uint64      `json:"loss_count,omitempty"`
+	At                 time.Time    `json:"at"`
+	Source             string       `json:"source"`
+	ContainerID        string       `json:"container_id,omitempty"`
+	ExecID             string       `json:"exec_id,omitempty"`
+	ParentExecID       string       `json:"parent_exec_id,omitempty"`
+	PID                uint32       `json:"pid,omitempty"`
+	PIDNamespace       PIDNamespace `json:"pid_namespace,omitzero"`
+	Binary             string       `json:"binary,omitempty"`
+	FilePath           string       `json:"file_path,omitempty"`
+	WriteMask          uint32       `json:"write_mask,omitempty"`
+	DestinationAddress string       `json:"destination_address,omitempty"`
+	DestinationPort    uint16       `json:"destination_port,omitempty"`
 }
 
 // Diagnostic is a closed machine-readable observation count, not arbitrary logs.
@@ -69,17 +70,18 @@ type Diagnostic struct {
 // Capture is an immutable, bounded acquisition snapshot. Interrupted captures can
 // contain useful bytes; the window never asserts continuous/complete observation.
 type Capture struct {
-	Version     string                     `json:"version"`
-	CaptureID   string                     `json:"capture_id"`
-	HostID      string                     `json:"host_id"`
-	BootID      string                     `json:"boot_id"`
-	Window      evidence.ObservationWindow `json:"window"`
-	Containers  []Container                `json:"containers"`
-	Events      []Event                    `json:"events"`
-	Gaps        []evidence.Gap             `json:"gaps"`
-	Diagnostics []Diagnostic               `json:"diagnostics"`
-	Interrupted bool                       `json:"interrupted"`
-	Dropped     uint64                     `json:"dropped"`
+	Version          string                     `json:"version"`
+	CaptureID        string                     `json:"capture_id"`
+	HostID           string                     `json:"host_id"`
+	BootID           string                     `json:"boot_id"`
+	HostPIDNamespace uint32                     `json:"host_pid_namespace,omitempty"`
+	Window           evidence.ObservationWindow `json:"window"`
+	Containers       []Container                `json:"containers"`
+	Events           []Event                    `json:"events"`
+	Gaps             []evidence.Gap             `json:"gaps"`
+	Diagnostics      []Diagnostic               `json:"diagnostics"`
+	Interrupted      bool                       `json:"interrupted"`
+	Dropped          uint64                     `json:"dropped"`
 }
 
 // Validate checks metadata, never resource admission, coverage or identity trust.
@@ -93,7 +95,7 @@ func (c Capture) Validate() error {
 		}
 	}
 	for _, v := range c.Events {
-		if err := v.validate(); err != nil {
+		if err := v.Validate(); err != nil {
 			return err
 		}
 	}
@@ -124,7 +126,31 @@ func DecodeAndResolve(data []byte, limit int64, targets []build.Context) (Captur
 	if err != nil {
 		return c, Result{}, err
 	}
-	r, err := resolve(c, targets)
+	r, err := resolve(c, targets, "")
+	return c, r, err
+}
+
+// DecodeAndResolveOnRunner adds the configured runner-manager consistency check
+// for automated sessions. All IDs/epochs remain in the ambiguity index, including
+// ones with missing or different runner claims. Matching is not authentication.
+func DecodeAndResolveOnRunner(data []byte, limit int64, targets []build.Context, runner string) (Capture, Result, error) {
+	return DecodeAndResolveBoundedOnRunner(data, limit, targets, runner, MaxCaptureRecords, MaxDiagnosticRecords)
+}
+
+// DecodeAndResolveBoundedOnRunner admits a smaller processing profile before
+// correlation without rechecking or rescanning the decoded capture envelope.
+func DecodeAndResolveBoundedOnRunner(data []byte, limit int64, targets []build.Context, runner string, maxRecords, maxDiagnostics int) (Capture, Result, error) {
+	if artifact.ValidateID(runner) != nil || maxRecords <= 0 || maxRecords > MaxCaptureRecords || maxDiagnostics <= 0 || maxDiagnostics > MaxDiagnosticRecords {
+		return Capture{}, Result{}, errors.New("invalid expected runner manager")
+	}
+	c, err := DecodeCapture(data, limit)
+	if err != nil {
+		return c, Result{}, err
+	}
+	if len(c.Events) > maxRecords-len(c.Containers) || len(c.Diagnostics) > maxDiagnostics {
+		return c, Result{}, ErrEnvelope
+	}
+	r, err := resolve(c, targets, runner)
 	return c, r, err
 }
 
@@ -138,7 +164,8 @@ func (v Container) validate() error {
 	return nil
 }
 
-func (v Event) validate() error {
+// Validate checks normalized event syntax, not its attribution or authenticity.
+func (v Event) Validate() error {
 	if build.ValidateTime(v.At) != nil || v.Source == "" || len(v.ExecID) > MaxExecIDBytes || len(v.ParentExecID) > MaxExecIDBytes {
 		return errors.New("invalid runtime event")
 	}

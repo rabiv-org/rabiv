@@ -1,9 +1,11 @@
 # RABIV
 
 Runtime-Aware Build Integrity Verification correlates CI job metadata, runtime
-observations and acquired artifact metadata. Phase 3 provides bounded one-shot
-acquisition and isolated Worker processing. Policy/trust evaluation, durable
-workflow orchestration and artifact publication remain later phases.
+observations and acquired artifact metadata. The observe-only functional core
+evaluates typed policies; a bounded monitor composes discovery, shared capture,
+isolated artifact processing, provisional runtime alerts and final assessments. Deployment verification of
+this composition is a separate gate. Durable orchestration, authenticated trust
+evaluation and artifact publication remain deferred.
 
 ## Requirements
 
@@ -60,9 +62,10 @@ that those operations or OS security assertions passed.
 
 | Binary | Current responsibility |
 | --- | --- |
+| `rabiv` | Public auth/policy/finite-monitor CLI; restricted socket-activated helper in private mode |
 | `rabiv-collector` | Separate owner-controlled capture and unprivileged evidence processing |
 | `rabiv-ingestor` | Separate Fetch, isolated Worker and Finalizer invocations |
-| `rabiv-verifier` | Diagnostic `INDETERMINATE` decision and protected handoff |
+| `rabiv-verifier` | Observe-only assessments; separate diagnostic `INDETERMINATE` handoff remains |
 | `rabiv-publisher` | Validate protected decisions and fail closed; no artifact publication |
 
 Build a binary by package, for example:
@@ -72,6 +75,9 @@ release. Partial Fetch delivery and interrupted capture may emit useful referenc
 while exiting nonzero. Consumers must inspect the referenced state and uncertainty.
 
 - [Phase 3 operation, failure semantics and verification](docs/phase-3-integration.md)
+- [Bounded monitor setup, identity matrix and failure semantics](docs/secure-monitor.md)
+- [Monitor deployment verification gate](docs/secure-monitor-verification.md)
+- [Typed policy and functional assessment core](docs/functional-core.md)
 - [Input communication and trust boundaries](docs/decisions/0002-input-acquisition.md)
 - [Phase 1 data contracts](docs/phase-1-contracts.md)
 - [Phase 2 protected decision handoff](docs/phase-2-security-integration.md)

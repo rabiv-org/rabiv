@@ -67,10 +67,10 @@ func Resolve(c Capture, targets []build.Context) (Result, error) {
 	if err := checkCaptureEnvelope(c, MaxCaptureBytes); err != nil {
 		return Result{}, err
 	}
-	return resolve(c, targets)
+	return resolve(c, targets, "")
 }
 
-func resolve(c Capture, targets []build.Context) (Result, error) {
+func resolve(c Capture, targets []build.Context, runner string) (Result, error) {
 	r := Result{Scopes: []Scope{}, Events: make([]AttributedEvent, 0, len(c.Events)), Gaps: []evidence.Gap{}, Diagnostics: []Diagnostic{}}
 	if len(targets) == 0 {
 		return r, errors.New("invalid correlation inputs")
@@ -99,7 +99,7 @@ func resolve(c Capture, targets []build.Context) (Result, error) {
 		notes.gaps[evidence.ObservationInterrupted] = true
 		notes.counts["LOCAL_CAPTURE_DROPPED_RECORDS"] = c.Dropped
 	}
-	scopes, index, err := resolveScopes(c, targets, &notes)
+	scopes, index, err := resolveScopes(c, targets, &notes, runner)
 	if err != nil {
 		return r, err
 	}
@@ -227,7 +227,7 @@ func indexEpochs(epochs []*epoch) []epochBoundary {
 	return series
 }
 
-func resolveScopes(c Capture, targets []build.Context, notes *correlationNotes) ([]Scope, epochIndex, error) {
+func resolveScopes(c Capture, targets []build.Context, notes *correlationNotes, runner string) ([]Scope, epochIndex, error) {
 	claims := collectEpochs(c, notes)
 	index := epochIndex{ids: make([]string, 0, len(claims)), series: make(map[string][]epochBoundary, len(claims))}
 	scopes := []Scope{}
@@ -242,6 +242,9 @@ func resolveScopes(c Capture, targets []build.Context, notes *correlationNotes) 
 				continue
 			}
 			o := e.claim
+			if !runnerConsistent(o, runner, notes) {
+				continue
+			}
 			target, ok := associateBuild(o, targets, notes)
 			if !ok {
 				continue
@@ -258,6 +261,20 @@ func resolveScopes(c Capture, targets []build.Context, notes *correlationNotes) 
 	slices.Sort(index.ids)
 	sort.Slice(scopes, func(i, j int) bool { return scopes[i].Execution.ScopeID < scopes[j].Execution.ScopeID })
 	return scopes, index, nil
+}
+
+func runnerConsistent(o Container, expected string, notes *correlationNotes) bool {
+	if expected == "" || o.RunnerSystemID == expected {
+		return true
+	}
+	notes.gaps[evidence.UnresolvedScope] = true
+	code := "RUNNER_LABEL_MISMATCH"
+	if o.RunnerSystemID == "" {
+		code = "RUNNER_LABEL_MISSING"
+		notes.gaps[evidence.ScopeMetadataUnavailable] = true
+	}
+	notes.counts[code]++
+	return false
 }
 
 func associateBuild(o Container, targets []build.Context, notes *correlationNotes) (build.Context, bool) {
@@ -340,7 +357,7 @@ func (index epochIndex) match(prefix string, at time.Time) (*Scope, bool) {
 	return row.latest.scope, false
 }
 
-func linkProcesses(events []AttributedEvent, notes *correlationNotes) {
+func processIndex(events []AttributedEvent) (map[string]int, map[string]bool) {
 	processes := map[string]int{}
 	conflicts := map[string]bool{}
 	for i, a := range events {
@@ -361,6 +378,11 @@ func linkProcesses(events []AttributedEvent, notes *correlationNotes) {
 			processes[a.Event.ExecID] = i
 		}
 	}
+	return processes, conflicts
+}
+
+func linkProcesses(events []AttributedEvent, notes *correlationNotes) {
+	processes, conflicts := processIndex(events)
 	for i := range events {
 		a := &events[i]
 		switch a.Event.Kind {

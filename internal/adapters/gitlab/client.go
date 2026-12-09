@@ -229,7 +229,7 @@ func (c *Client) Artifacts(ctx context.Context, id build.Identity) ([]byte, erro
 			return c.readArchive(r)
 		default:
 			_ = r.Body.Close()
-			return nil, ErrUnavailable
+			return nil, &APIError{Status: r.StatusCode}
 		}
 	}
 	return nil, ErrRedirect

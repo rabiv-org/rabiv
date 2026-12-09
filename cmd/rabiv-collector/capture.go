@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -17,6 +18,27 @@ import (
 	"github.com/rabiv-org/rabiv/internal/app/collect"
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 )
+
+// This is only the role's own namespace, never a host-identity assertion.
+// Exclusion additionally requires the trusted launcher's bound witness.
+func selfPIDNamespace(readlink func(string) (string, error)) uint32 {
+	link, err := readlink("/proc/self/ns/pid")
+	if err != nil {
+		return 0
+	}
+	return parsePIDNamespace(link)
+}
+
+func parsePIDNamespace(link string) uint32 {
+	if !strings.HasPrefix(link, "pid:[") || !strings.HasSuffix(link, "]") {
+		return 0
+	}
+	n, err := strconv.ParseUint(link[5:len(link)-1], 10, 32)
+	if err != nil || n == 0 || link != "pid:["+strconv.FormatUint(n, 10)+"]" {
+		return 0
+	}
+	return uint32(n)
+}
 
 type captureOptions struct {
 	channel      string
@@ -49,15 +71,7 @@ func runCapture(ctx context.Context, args []string, out io.Writer) error {
 	if e != nil {
 		return e
 	}
-	actualBoot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
-	if e != nil {
-		return errors.New("kernel boot identity unavailable")
-	}
-	value := strings.TrimSpace(string(actualBoot))
-	if o.capture.BootID != "" && o.capture.BootID != value {
-		return errors.New("configured boot identity differs from running kernel")
-	}
-	sink, e := input.OpenConfig(o.channel, true)
+	sink, boot, e := prepareCapture(o)
 	if e != nil {
 		return e
 	}
@@ -70,6 +84,27 @@ func runCapture(ctx context.Context, args []string, out io.Writer) error {
 		return errors.New("invalid export descriptor")
 	}
 	defer func() { _ = source.Close() }()
+	o.capture.BootID = boot
+	return captureSource(ctx, o, source, sink, out)
+}
+
+// Role/channel preflight precedes opening a telemetry source in both entrypoints.
+func prepareCapture(o captureOptions) (*input.Store, string, error) {
+	actualBoot, e := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if e != nil {
+		return nil, "", errors.New("kernel boot identity unavailable")
+	}
+	value := strings.TrimSpace(string(actualBoot))
+	if o.capture.BootID != "" && o.capture.BootID != value {
+		return nil, "", errors.New("configured boot identity differs from running kernel")
+	}
+	sink, e := input.OpenConfig(o.channel, true)
+	return sink, value, e
+}
+
+// source is owned by its entrypoint/exporter. Closing an exporter must cancel
+// its subprocess before closing the pipe, rather than induce a broken-pipe exit.
+func captureSource(ctx context.Context, o captureOptions, source io.ReadCloser, sink *input.Store, out io.Writer) error {
 	stream, e := tetragon.NewStream(source, 1<<20)
 	if e != nil {
 		return e
@@ -79,7 +114,6 @@ func runCapture(ctx context.Context, args []string, out io.Writer) error {
 		return e
 	}
 	defer engine.Close()
-	o.capture.BootID = value
 	o.capture.Ready = func() {
 		_, _ = fmt.Fprintln(out, `{"capture":"INPUT_STREAMS_READY","coverage":"UNKNOWN","event_loss":"UNKNOWN"}`)
 	}

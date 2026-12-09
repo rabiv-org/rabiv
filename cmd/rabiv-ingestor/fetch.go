@@ -16,7 +16,6 @@ import (
 	"github.com/rabiv-org/rabiv/internal/app/ingest"
 	"github.com/rabiv-org/rabiv/internal/domain/artifact"
 	"github.com/rabiv-org/rabiv/internal/domain/build"
-	"github.com/rabiv-org/rabiv/internal/platform/process"
 )
 
 type fetchOptions struct {
@@ -56,39 +55,11 @@ func runFetch(ctx context.Context, args []string, out io.Writer) error {
 	if e != nil {
 		return e
 	}
-	cc, e := input.LoadConfig(o.collectorChannel)
+	collect, work, final, e := fetchStores(o.collectorChannel, o.workerChannel, o.finalizerChannel)
 	if e != nil {
 		return e
 	}
-	wc, e := input.LoadConfig(o.workerChannel)
-	if e != nil {
-		return e
-	}
-	fc, e := input.LoadConfig(o.finalizerChannel)
-	if e != nil {
-		return e
-	}
-	if e = checkFetchChannels(cc, wc, fc); e != nil {
-		return e
-	}
-	if e = process.Check(cc.WriterUID, cc.WriterGID, []int{cc.ReaderGID, wc.ReaderGID, fc.ReaderGID}); e != nil {
-		return e
-	}
-	collect, e := input.OpenWriter(cc)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = collect.Close() }()
-	work, e := input.OpenWriter(wc)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = work.Close() }()
-	final, e := input.OpenWriter(fc)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = final.Close() }()
+	defer func() { _ = final.Close(); _ = work.Close(); _ = collect.Close() }()
 	var token []byte
 	if !o.public {
 		token, e = credential(o.credentialFD)

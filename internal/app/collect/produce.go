@@ -95,7 +95,15 @@ func putObject(ctx context.Context, sink acquire.Sink, id string, limit int64, e
 }
 
 func encodeEvidence(ctx context.Context, w io.Writer, ref artifact.ObjectReference, r correlate.Result) error {
-	if _, err := io.WriteString(w, `{"version":"runtime-evidence/v1","capture_ref":`); err != nil {
+	return encodeRuntimeEvidence(ctx, w, ref, r, nil)
+}
+
+func encodeRuntimeEvidence(ctx context.Context, w io.Writer, ref artifact.ObjectReference, r correlate.Result, uncertainty *correlate.UncertaintyContext) error {
+	version := "runtime-evidence/v1"
+	if uncertainty != nil {
+		version = "runtime-evidence/v2"
+	}
+	if _, err := io.WriteString(w, `{"version":"`+version+`","capture_ref":`); err != nil {
 		return err
 	}
 	if err := writeJSON(w, ref); err != nil {
@@ -113,7 +121,18 @@ func encodeEvidence(ctx context.Context, w io.Writer, ref artifact.ObjectReferen
 	if err := encodeRows(ctx, w, `],"diagnostics":[`, r.Diagnostics); err != nil {
 		return err
 	}
-	_, err := io.WriteString(w, `]}}`)
+	if _, err := io.WriteString(w, `]}`); err != nil {
+		return err
+	}
+	if uncertainty != nil {
+		if _, err := io.WriteString(w, `,"uncertainty":`); err != nil {
+			return err
+		}
+		if err := writeJSON(w, uncertainty); err != nil {
+			return err
+		}
+	}
+	_, err := io.WriteString(w, `}`)
 	return err
 }
 
@@ -142,20 +161,30 @@ func writeJSON(w io.Writer, value any) error {
 }
 
 func evidenceBundle(c correlate.Capture, r correlate.Result, job build.Identity, ref artifact.ObjectReference) *evidence.Bundle {
-	p := &evidence.Bundle{Reference: ref, Scopes: []build.ExecutionScope{}, Observations: []evidence.ScopeObservation{}, ObservationWindow: &c.Window, Coverage: evidence.ObservationCoverage{Status: evidence.CoverageUnknown}, EventLoss: evidence.EventLoss{Status: evidence.LossUnknown}, Gaps: append([]evidence.Gap{}, r.Gaps...)}
-	p.EventLoss = captureLoss(c)
 	counts := map[string]uint64{}
 	for _, e := range r.Events {
 		if e.Resolution == "MATCHED" {
 			counts[e.ScopeID]++
 		}
 	}
-	for _, s := range r.Scopes {
+	return bundleForScopes(c, r.Gaps, scopesForJob(r.Scopes, job), ref, counts, captureLoss(c))
+}
+
+func scopesForJob(scopes []correlate.Scope, job build.Identity) []build.ExecutionScope {
+	selected := []build.ExecutionScope{}
+	for _, s := range scopes {
 		if s.Build == job {
-			p.Scopes = append(p.Scopes, s.Execution)
-			if n := counts[s.Execution.ScopeID]; n > 0 {
-				p.Observations = append(p.Observations, evidence.ScopeObservation{ScopeID: s.Execution.ScopeID, EventSource: "TETRAGON", EventCount: &n})
-			}
+			selected = append(selected, s.Execution)
+		}
+	}
+	return selected
+}
+
+func bundleForScopes(c correlate.Capture, gaps []evidence.Gap, scopes []build.ExecutionScope, ref artifact.ObjectReference, counts map[string]uint64, loss evidence.EventLoss) *evidence.Bundle {
+	p := &evidence.Bundle{Reference: ref, Scopes: scopes, Observations: []evidence.ScopeObservation{}, ObservationWindow: &c.Window, Coverage: evidence.ObservationCoverage{Status: evidence.CoverageUnknown}, EventLoss: loss, Gaps: append([]evidence.Gap{}, gaps...)}
+	for _, s := range scopes {
+		if n := counts[s.ScopeID]; n > 0 {
+			p.Observations = append(p.Observations, evidence.ScopeObservation{ScopeID: s.ScopeID, EventSource: "TETRAGON", EventCount: &n})
 		}
 	}
 	if (len(p.Scopes) == 0 || len(p.Observations) == 0) && !slices.Contains(p.Gaps, evidence.Gap{Code: evidence.UnresolvedScope}) {

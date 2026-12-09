@@ -20,6 +20,23 @@ import (
 	"github.com/rabiv-org/rabiv/internal/domain/build"
 )
 
+func TestHostPIDNamespaceLinkIsStrict(t *testing.T) {
+	for _, tc := range []struct {
+		link string
+		want uint32
+	}{
+		{"pid:[4026531836]", 4026531836},
+		{"pid:[4294967295]", 4294967295},
+		{"", 0}, {"pid:[0]", 0}, {"pid:[-1]", 0}, {"pid:[01]", 0},
+		{"pid:[+1]", 0}, {"pid:[4294967296]", 0}, {"mnt:[42]", 0},
+		{"pid:[42]\n", 0}, {"pid:[42", 0}, {"42", 0},
+	} {
+		if got := parsePIDNamespace(tc.link); got != tc.want {
+			t.Fatalf("%q: inode=%d want=%d", tc.link, got, tc.want)
+		}
+	}
+}
+
 func TestCaptureOptionsPreserveBoundsAndOptIn(t *testing.T) {
 	for _, args := range [][]string{nil, {"--owner-capture"}, {"--tetragon-fd", "3"}, {"--owner-capture", "--tetragon-fd", "2"}} {
 		if _, err := parseCapture(args); err == nil {

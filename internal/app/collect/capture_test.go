@@ -71,9 +71,12 @@ func TestCaptureBoundedWindowReadinessAndCleanup(t *testing.T) {
 		{Kind: correlate.ProcessExit, At: at, Source: "TETRAGON", ExecID: "witness"},
 	}}
 	ready := 0
-	c, err := Capture(context.Background(), CaptureConfig{ID: "capture", HostID: "host", BootID: "boot", Duration: 30 * time.Millisecond, InventoryInterval: time.Millisecond, MaxBytes: 1 << 20, MaxRecords: 100, Ready: func() { ready++ }}, d, runtime)
+	c, err := Capture(context.Background(), CaptureConfig{ID: "capture", HostID: "host", BootID: "boot", HostPIDNamespace: 42, Duration: 30 * time.Millisecond, InventoryInterval: time.Millisecond, MaxBytes: 1 << 20, MaxRecords: 100, Ready: func() { ready++ }}, d, runtime)
 	if err != nil || c.Interrupted || c.Dropped != 0 || ready != 1 || len(c.Events) != 4 || c.Validate() != nil {
 		t.Fatalf("bounded window changed: ready=%d capture=%+v err=%v", ready, c, err)
+	}
+	if c.HostPIDNamespace != 42 {
+		t.Fatal("capture lost its live host namespace witness")
 	}
 	for _, done := range []<-chan struct{}{closed.done, runtime.done} {
 		select {

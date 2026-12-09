@@ -7,12 +7,10 @@ import (
 	"io"
 	"time"
 
-	input "github.com/rabiv-org/rabiv/internal/adapters/storage/input"
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
 	"github.com/rabiv-org/rabiv/internal/app/collect"
 	"github.com/rabiv-org/rabiv/internal/app/correlate"
 	"github.com/rabiv-org/rabiv/internal/domain/build"
-	"github.com/rabiv-org/rabiv/internal/platform/process"
 )
 
 func runProcess(ctx context.Context, args []string, out io.Writer) error {
@@ -28,36 +26,11 @@ func runProcess(ctx context.Context, args []string, out io.Writer) error {
 	if f.Parse(args) != nil || f.NArg() != 0 || len(jobRefs) == 0 || *maxCapture <= 0 || *maxCapture > correlate.MaxCaptureBytes {
 		return errors.New("invalid processing arguments")
 	}
-	cc, e := input.LoadConfig(*capConfig)
+	source, fetch, sink, e := processingStores(*capConfig, *fetchConfig, output.channel)
 	if e != nil {
 		return e
 	}
-	fc, e := input.LoadConfig(*fetchConfig)
-	if e != nil {
-		return e
-	}
-	oc, e := input.LoadConfig(output.channel)
-	if e != nil {
-		return e
-	}
-	if e = process.Check(oc.WriterUID, oc.WriterGID, []int{cc.ReaderGID, fc.ReaderGID, oc.ReaderGID}); e != nil {
-		return e
-	}
-	source, e := input.OpenReader(cc)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = source.Close() }()
-	fetch, e := input.OpenReader(fc)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = fetch.Close() }()
-	sink, e := input.OpenWriter(oc)
-	if e != nil {
-		return e
-	}
-	defer func() { _ = sink.Close() }()
+	defer func() { _ = sink.Close(); _ = fetch.Close(); _ = source.Close() }()
 	cr, e := acquire.ParseReference(*capRef)
 	if e != nil {
 		return e
