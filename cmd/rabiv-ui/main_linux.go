@@ -6,6 +6,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -28,7 +29,9 @@ func main() {
 	err := run(ctx, os.Args[1:], os.Stdout)
 	cancel()
 	if err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
+		if !errors.Is(err, presentation.ErrReported) {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }

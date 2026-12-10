@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"strings"
@@ -22,12 +23,16 @@ func Watch(ctx context.Context, w *presentation.Watcher, out, diagnostics io.Wri
 	}
 	viewCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	output := &trackedOutput{Writer: out, cancel: cancel}
+	tracked := &trackedOutput{Writer: out, cancel: cancel}
+	var output io.Writer = tracked
+	if file, ok := out.(terminalFile); ok {
+		output = &trackedTerminalOutput{terminalFile: file, tracked: tracked}
+	}
 	m := watchModel{ctx: viewCtx, watcher: w, renderer: r, now: time.Now(), spinner: spinner.New(spinner.WithSpinner(spinner.Spinner{Frames: []string{"⠋", "⠙", "⠹", "⠸", "⠼", "⠴", "⠦", "⠧", "⠇", "⠏"}, FPS: 125 * time.Millisecond}))}
 	program := tea.NewProgram(m, tea.WithContext(viewCtx), tea.WithInput(input), tea.WithOutput(output), tea.WithColorProfile(profile), tea.WithFPS(10), tea.WithoutSignalHandler())
 	model, err := program.Run()
-	if output.Error() != nil {
-		return output.Error()
+	if tracked.Error() != nil {
+		return tracked.Error()
 	}
 	if ctx.Err() != nil {
 		_, writeErr := io.WriteString(diagnostics, "Viewer detached; monitoring was not stopped by this viewer.\n")
@@ -44,11 +49,14 @@ func Watch(ctx context.Context, w *presentation.Watcher, out, diagnostics io.Wri
 		_, err = io.WriteString(diagnostics, "Viewer detached; monitoring was not stopped by this viewer.\n")
 		return err
 	}
+	if errors.Is(final.update.Err, presentation.ErrNoSession) {
+		return errors.Join(presentation.ErrReported, final.update.Err)
+	}
 	return final.update.Err
 }
 
-// Renderer libraries can ignore a failed flush. Record it and cancel only this
-// viewer, preserving terminal cleanup and the CLI's output-failure exit status.
+// Stop only this viewer on the first output failure, including a short write.
+// Keep the original error while Bubble Tea restores its terminal state.
 type trackedOutput struct {
 	io.Writer
 	mu     sync.Mutex
@@ -74,12 +82,19 @@ func (w *trackedOutput) Write(b []byte) (int, error) {
 
 func (w *trackedOutput) Error() error { w.mu.Lock(); defer w.mu.Unlock(); return w.err }
 
-func (w *trackedOutput) Fd() uintptr {
-	if f, ok := w.Writer.(interface{ Fd() uintptr }); ok {
-		return f.Fd()
-	}
-	return ^uintptr(0)
+type terminalFile interface {
+	io.ReadWriteCloser
+	Fd() uintptr
 }
+
+// Bubble Tea needs the full terminal-file interface for dimensions, resize and
+// shutdown query drainage. Fd alone silently leaves its output nonterminal.
+type trackedTerminalOutput struct {
+	terminalFile
+	tracked *trackedOutput
+}
+
+func (w *trackedTerminalOutput) Write(b []byte) (int, error) { return w.tracked.Write(b) }
 
 func watchStream(ctx context.Context, w *presentation.Watcher, out, diagnostics io.Writer, r Renderer, jsonOutput bool) error {
 	display := streamDisplay{}
@@ -228,6 +243,9 @@ func (m watchModel) Update(msg tea.Msg) (tea.Model, tea.Cmd) {
 }
 
 func (m watchModel) View() tea.View {
+	if m.detached {
+		return tea.NewView("")
+	}
 	if m.update.Summary != nil {
 		return tea.NewView(m.renderer.Summary(m.update.Summary.Value))
 	}
