@@ -44,6 +44,10 @@ func (e Engine) phase(s *sessionState, phase string) {
 	e.observe(Observation{SessionID: s.summary.SessionID, Phase: phase})
 }
 
+func (e Engine) observeCheckpoints(s *sessionState) {
+	e.observe(Observation{SessionID: s.summary.SessionID, Checkpoints: &s.summary.Provisional})
+}
+
 func (e Engine) observeDiscovery(s *sessionState, jobs []RegisteredJob) {
 	if e.Observe == nil {
 		return

@@ -95,6 +95,7 @@ func (e Engine) captureAndDiscover(ctx context.Context, s *sessionState) {
 		case <-end:
 			checkpoints, end = nil, nil
 			s.live.skipPending(&s.summary.Provisional)
+			e.observeCheckpoints(s)
 		case result := <-s.live.checkpoint:
 			e.finishCheckpoint(ctx, s, result, true)
 			if s.live.unsafe {
@@ -196,6 +197,7 @@ func (e Engine) requestCheckpoint(ctx context.Context, s *sessionState) {
 	if s.live.backgroundExhausted || !time.Now().Before(s.live.end) {
 		return
 	}
+	defer e.observeCheckpoints(s)
 	stats.Requested++
 	if s.live.checkpoint != nil {
 		if s.live.pending {
@@ -226,6 +228,7 @@ func (e Engine) startCheckpoint(ctx context.Context, s *sessionState) {
 }
 
 func (e Engine) finishCheckpoint(ctx context.Context, s *sessionState, result checkpointCompletion, more bool) {
+	defer e.observeCheckpoints(s)
 	s.live.stopCheckpoint()
 	s.live.checkpoint = nil
 	e.acceptCheckpoint(s, result)
@@ -315,6 +318,7 @@ func (e Engine) drainActivities(
 
 	s.live.cancel()
 	s.live.skipPending(&s.summary.Provisional)
+	e.observeCheckpoints(s)
 
 	if s.live.unsafe {
 		return false

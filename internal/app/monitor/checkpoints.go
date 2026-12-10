@@ -60,7 +60,6 @@ func (e Engine) evaluateCheckpoint(ctx context.Context, sid string) checkpointCo
 }
 
 func (e Engine) acceptCheckpoint(s *sessionState, result checkpointCompletion) {
-	defer func() { e.observe(Observation{SessionID: s.summary.SessionID, Checkpoints: &s.summary.Provisional}) }()
 	stats := &s.summary.Provisional
 	if result.reply.Code == "CLEANUP_UNCONFIRMED" {
 		s.live.unsafe = true
