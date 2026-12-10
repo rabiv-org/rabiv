@@ -11,6 +11,8 @@ import (
 
 var ErrNoSession = errors.New("no active monitoring session; use rabiv report list")
 
+var errSnapshotPending = errors.New("current invocation snapshot not yet published")
+
 type ServiceState struct {
 	LoadState, ActiveState, SubState, InvocationID, ControlGroup, BootID string
 	MainPID                                                              int
@@ -35,6 +37,7 @@ type Update struct {
 	Summary       *SummaryRecord
 	State, Notice string
 	Remaining     time.Duration
+	LastUpdateAge *time.Duration
 	Deadline      time.Time
 	Changed, Done bool
 	Err           error
@@ -73,7 +76,7 @@ func (w *Watcher) Step(ctx context.Context) Update {
 	}
 	frame, readErr := w.readFrame(ctx, unit)
 	if readErr != nil {
-		if w.identity.SessionID == "" && errors.Is(readErr, ErrMissing) {
+		if w.identity.SessionID == "" && (errors.Is(readErr, ErrMissing) || errors.Is(readErr, errSnapshotPending)) {
 			return w.starting(now)
 		}
 		return w.recover(ctx, now, readErr)
@@ -123,10 +126,19 @@ func (w *Watcher) readFrame(ctx context.Context, unit ServiceState) (Snapshot, e
 	if err != nil {
 		return frame, err
 	}
-	if frame.Validate() != nil || frame.Origin != "published" || frame.InvocationID != w.identity.InvocationID || frame.BootID != w.identity.BootID || w.identity.SessionID != "" && frame.SessionID != w.identity.SessionID {
+	if frame.Validate() != nil || frame.Origin != "published" {
+		return frame, ErrInvalid
+	}
+	if frame.InvocationID != w.identity.InvocationID || frame.BootID != w.identity.BootID {
+		if w.identity.SessionID == "" {
+			return frame, errSnapshotPending
+		}
 		return frame, ErrInvalid
 	}
 	if w.identity.SessionID != "" {
+		if frame.SessionID != w.identity.SessionID {
+			return frame, ErrInvalid
+		}
 		return frame, nil
 	}
 	after, err := w.Service.Query(ctx)
@@ -201,5 +213,10 @@ func (w *Watcher) recover(ctx context.Context, now time.Time, cause error) Updat
 	if errors.Is(err, ErrInvalid) || errors.Is(err, ErrPermission) || !now.Before(w.recoverUntil) {
 		return Update{State: "unavailable", Done: true, Err: err}
 	}
-	return Update{State: "stale", Notice: "Live updates unavailable; waiting for this session's committed summary"}
+	u := Update{State: "stale", Notice: "Waiting for this session's committed summary."}
+	if w.last != nil {
+		age := max(0, now.Sub(w.lastReceived))
+		u.LastUpdateAge = &age
+	}
+	return u
 }

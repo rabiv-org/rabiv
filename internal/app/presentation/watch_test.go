@@ -120,7 +120,7 @@ func TestWatchStaleRecoveryHasNoFabricatedACKOrFinalVerdict(t *testing.T) {
 		t.Fatal("attach")
 	}
 	*now = now.Add(11 * time.Second)
-	if u := w.Step(t.Context()); u.State != "stale" || u.Done {
+	if u := w.Step(t.Context()); u.State != "stale" || u.Done || u.LastUpdateAge == nil || *u.LastUpdateAge != 11*time.Second {
 		t.Fatal("stale threshold")
 	}
 	s.summary = SummaryRecord{Value: monitor.Summary{Version: "session-report/v1", SessionID: "session", ConfigDigest: acquire.Hash(nil), PolicyDigest: acquire.Hash(nil), StartedAt: now.Add(-time.Minute), FinishedAt: *now}}
@@ -128,6 +128,36 @@ func TestWatchStaleRecoveryHasNoFabricatedACKOrFinalVerdict(t *testing.T) {
 	u := w.Step(t.Context())
 	if !u.Done || u.Err != nil || u.Snapshot.Origin != "committed_summary" || u.Snapshot.Sequence != nil || u.Snapshot.Terminal.SummaryRef != nil || *u.Snapshot.Terminal.Complete {
 		t.Fatal("invalid committed-summary recovery")
+	}
+}
+
+func TestWatchRecoversFromTransientReadFailureWithoutANewRevision(t *testing.T) {
+	w, s, now := watcherFixture()
+	first := w.Step(t.Context())
+	if first.State != "live" {
+		t.Fatal("fixture did not attach")
+	}
+	*now = now.Add(time.Second)
+	s.readErr = ErrUnavailable
+	if u := w.Step(t.Context()); u.State != "stale" || u.Done || u.LastUpdateAge == nil || *u.LastUpdateAge != time.Second {
+		t.Fatalf("transient failure lost known freshness: %+v", u)
+	}
+	*now = now.Add(time.Second)
+	s.readErr = nil
+	if u := w.Step(t.Context()); u.State != "live" || u.Changed || !u.Deadline.Equal(first.Deadline) || u.Snapshot.SessionID != first.Snapshot.SessionID {
+		t.Fatalf("same revision did not recover without resetting capture: %+v", u)
+	}
+}
+
+func TestAttachedWatchRejectsForeignSnapshotInsteadOfReturningToStartup(t *testing.T) {
+	w, s, _ := watcherFixture()
+	if w.Step(t.Context()).State != "live" {
+		t.Fatal("fixture did not attach")
+	}
+	s.snapshot.InvocationID = strings.Repeat("b", 32)
+	s.snapshot.SessionID = "foreign-session"
+	if u := w.Step(t.Context()); u.State != "stale" || u.Snapshot != nil || len(s.requested) != 1 || s.requested[0] != "session" {
+		t.Fatalf("attached viewer waited for or followed foreign data: %+v", u)
 	}
 }
 
@@ -149,5 +179,58 @@ func TestActiveUnitWithoutUsableIdentityIsUnavailable(t *testing.T) {
 	s.unit.ControlGroup = ""
 	if u := w.Step(t.Context()); u.State != "unavailable" || u.Err == nil {
 		t.Fatal("unknown active identity presented as idle")
+	}
+}
+
+func TestWatchWaitsForPinnedInvocationDespiteRetainedSnapshot(t *testing.T) {
+	for _, oldBoot := range []string{"boot", "previous-boot"} {
+		t.Run(oldBoot, func(t *testing.T) {
+			w, s, now := watcherFixture()
+			s.snapshot.InvocationID = strings.Repeat("b", 32)
+			s.snapshot.BootID = oldBoot
+			s.snapshot.SessionID = "previous-session"
+			s.snapshot.Phase = "TERMINAL"
+			s.snapshot.Terminal = &Terminal{SummaryBinding: "unavailable"}
+			if err := s.snapshot.Validate(); err != nil {
+				t.Fatal("invalid retained fixture", err)
+			}
+			u := w.Step(t.Context())
+			if u.State != "starting" || u.Done || u.Snapshot != nil || w.identity.SessionID != "" || len(s.requested) != 0 {
+				t.Fatalf("retained snapshot blocked or replaced startup: %+v", u)
+			}
+			*now = now.Add(time.Second)
+			s.snapshot = snapshotFixture(*now)
+			u = w.Step(t.Context())
+			if u.State != "live" || u.Snapshot.SessionID != "session" || w.identity.InvocationID != s.unit.InvocationID {
+				t.Fatalf("current invocation did not attach: %+v", u)
+			}
+		})
+	}
+}
+
+func TestRetainedSnapshotWaitRemainsBoundedAndDoesNotFollowReplacement(t *testing.T) {
+	for _, failure := range []string{"deadline", "replacement", "malformed"} {
+		t.Run(failure, func(t *testing.T) {
+			w, s, now := watcherFixture()
+			s.snapshot.InvocationID = strings.Repeat("b", 32)
+			if u := w.Step(t.Context()); u.State != "starting" || u.Done {
+				t.Fatalf("startup failed: %+v", u)
+			}
+			switch failure {
+			case "deadline":
+				*now = now.Add(29 * time.Second)
+				if u := w.Step(t.Context()); u.State != "starting" || u.Done {
+					t.Fatal("startup ended before its existing deadline")
+				}
+				*now = now.Add(time.Second)
+			case "replacement":
+				s.unit.InvocationID = strings.Repeat("c", 32)
+			case "malformed":
+				s.snapshot.Version = "invalid"
+			}
+			if u := w.Step(t.Context()); !u.Done || u.Err == nil || u.State != "unavailable" || w.identity.SessionID != "" || len(s.requested) != 0 {
+				t.Fatalf("startup guard weakened: %+v", u)
+			}
+		})
 	}
 }

@@ -200,3 +200,124 @@ func TestRedirectedStyledCoalescesHeartbeatAndCountdownOnlyUpdates(t *testing.T)
 		t.Fatal("actual terminal ACK was coalesced away", err)
 	}
 }
+
+func TestReadyGuidanceOnlyDuringRemainingPendingCapture(t *testing.T) {
+	for _, tc := range []struct {
+		phase, outcome string
+		remaining      time.Duration
+		want           bool
+	}{
+		{"CAPTURING", "PENDING", time.Minute, true},
+		{"CAPTURING", "PENDING", 0, false},
+		{"CAPTURING", "SUCCEEDED", time.Minute, false},
+		{"CAPTURING", "FAILED", time.Minute, false},
+		{"CAPTURING", "UNCONFIRMED", time.Minute, false},
+		{"CAPTURING", "INTERRUPTED", time.Minute, false},
+		{"DRAINING", "SUCCEEDED", time.Minute, false},
+		{"ASSESSING", "PENDING", time.Minute, false},
+	} {
+		t.Run(tc.phase+"/"+tc.outcome+"/"+tc.remaining.String(), func(t *testing.T) {
+			s := liveFixture()
+			s.Jobs = presentation.Jobs{}
+			s.Phase, s.Capture.Outcome = tc.phase, tc.outcome
+			view := (Renderer{}).Live(s, tc.remaining, "")
+			if strings.Contains(view, "Start the intended CI jobs now") != tc.want {
+				t.Fatalf("incorrect readiness guidance: %s", view)
+			}
+		})
+	}
+}
+
+func TestRedirectedStyledShowsZeroBeforeACKExactlyOnce(t *testing.T) {
+	s := liveFixture()
+	d := streamDisplay{}
+	u := presentation.Update{Snapshot: &s, State: "live", Remaining: time.Second}
+	var out bytes.Buffer
+	if err := d.write(&out, Renderer{}, u, false); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	u.Remaining = 0
+	if err := d.write(&out, Renderer{}, u, false); err != nil || !strings.Contains(out.String(), "Finishing capture") || strings.Count(out.String(), "00:00:00") != 1 || strings.Contains(out.String(), "Capture completed") {
+		t.Fatalf("zero-before-ACK transition missing or fabricated: %v %q", err, out.String())
+	}
+	n := out.Len()
+	if err := d.write(&out, Renderer{}, u, false); err != nil || out.Len() != n {
+		t.Fatal("zero countdown repeated", err)
+	}
+}
+
+func TestRedirectedStyledResumesSameRevisionAfterStale(t *testing.T) {
+	s := liveFixture()
+	d := streamDisplay{}
+	live := presentation.Update{Snapshot: &s, State: "live", Remaining: time.Minute}
+	var out bytes.Buffer
+	if err := d.write(&out, Renderer{}, live, false); err != nil {
+		t.Fatal(err)
+	}
+	if err := d.write(&out, Renderer{}, presentation.Update{State: "stale", Notice: "Waiting for this session's committed summary"}, false); err != nil {
+		t.Fatal(err)
+	}
+	out.Reset()
+	if err := d.write(&out, Renderer{}, live, false); err != nil || !strings.Contains(out.String(), "Capturing") {
+		t.Fatalf("stale-to-live transition suppressed: %v %q", err, out.String())
+	}
+	n := out.Len()
+	live.Remaining -= time.Second
+	if err := d.write(&out, Renderer{}, live, false); err != nil || out.Len() != n {
+		t.Fatal("resumed live output repeated countdown", err)
+	}
+}
+
+type staleSource struct{ snapshot presentation.Snapshot }
+
+func (s staleSource) Query(context.Context) (presentation.ServiceState, error) {
+	return presentation.ServiceState{LoadState: "loaded", ActiveState: "active", MainPID: 42, InvocationID: s.snapshot.InvocationID, BootID: s.snapshot.BootID, ControlGroup: "/system.slice/rabiv-monitor.service"}, nil
+}
+func (s staleSource) Read(context.Context) (presentation.Snapshot, error) { return s.snapshot, nil }
+func (staleSource) Summary(context.Context, string, *artifact.ObjectReference) (presentation.SummaryRecord, error) {
+	return presentation.SummaryRecord{}, presentation.ErrMissing
+}
+
+func TestStaleViewReportsFreshnessAndUncertaintyWithoutDuplicateHeading(t *testing.T) {
+	s := liveFixture()
+	now := *s.Capture.NominalStart
+	publishedAt := now
+	sequence := uint64(1)
+	s.Identity = presentation.Identity{SessionID: "session", InvocationID: strings.Repeat("a", 32), BootID: "boot"}
+	s.Origin, s.Sequence, s.UpdatedAt = "published", &sequence, &publishedAt
+	source := staleSource{snapshot: s}
+	w := &presentation.Watcher{Service: source, Reader: source, Reports: source, Now: func() time.Time { return now }}
+	if u := w.Step(t.Context()); u.State != "live" {
+		t.Fatalf("fixture did not attach: %+v", u)
+	}
+	now = now.Add(12 * time.Second)
+	u := w.Step(t.Context())
+	if u.State != "stale" || u.Done {
+		t.Fatalf("fixture not stale: %+v", u)
+	}
+	view := (watchModel{update: u}).View().Content
+	if strings.Count(view, "Live updates unavailable") != 1 || !strings.Contains(view, "12 seconds ago") || !strings.Contains(view, "Monitoring may still be running") || !strings.Contains(view, "committed summary") {
+		t.Fatalf("incorrect stale display: %q", view)
+	}
+}
+
+func TestStaleViewDoesNotInventAgeAndRedirectedOutputDoesNotTick(t *testing.T) {
+	u := presentation.Update{State: "stale", Notice: "Waiting for this session's committed summary."}
+	view := stateText(u)
+	if !strings.Contains(view, "Last received update: unavailable") || strings.Contains(view, "seconds ago") || !strings.Contains(view, "Monitoring may still be running") {
+		t.Fatalf("unknown freshness invented: %q", view)
+	}
+	age := 12 * time.Second
+	u.LastUpdateAge = &age
+	d := streamDisplay{}
+	var out bytes.Buffer
+	if err := d.write(&out, Renderer{}, u, false); err != nil || !strings.Contains(out.String(), "12 seconds ago") {
+		t.Fatal("missing initial stale diagnostic", err)
+	}
+	n := out.Len()
+	age += time.Second
+	if err := d.write(&out, Renderer{}, u, false); err != nil || out.Len() != n {
+		t.Fatal("stale freshness produced per-second redirected output", err)
+	}
+}

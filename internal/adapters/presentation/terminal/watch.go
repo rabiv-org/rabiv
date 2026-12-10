@@ -121,12 +121,15 @@ func (d *streamDisplay) write(out io.Writer, r Renderer, u presentation.Update, 
 	case u.Summary != nil:
 		view = r.Summary(u.Summary.Value)
 	case u.Snapshot != nil:
-		key := semanticKey(*u.Snapshot)
-		if key == d.previous {
+		key := semanticKey(u)
+		if key == d.previous && u.State == d.state {
 			return nil
 		}
 		d.previous = key
 		view = r.Live(*u.Snapshot, u.Remaining, "")
+		if u.Notice != "" {
+			view += text(u.Notice) + "\n"
+		}
 	case u.State != d.state && !u.Done:
 		view = stateText(u)
 	}
@@ -138,9 +141,13 @@ func (d *streamDisplay) write(out io.Writer, r Renderer, u presentation.Update, 
 	return err
 }
 
-// Revision/heartbeat timestamps and derived countdowns are intentionally absent.
-func semanticKey(s presentation.Snapshot) [32]byte {
+// Ignore heartbeat/countdown ticks, but retain the zero-before-ACK heading and
+// uncertainty notices. Returning from stale is a separate display transition.
+func semanticKey(u presentation.Update) [32]byte {
+	s := u.Snapshot
+	heading, _ := liveHeading(*s, u.Remaining)
 	h := sha256.New()
+	_, _ = fmt.Fprintf(h, "%q|%q|", heading, u.Notice)
 	_, _ = fmt.Fprintf(h, "%s|%d|%d|%t|%d|%d|%d|%d|%v|%v|%d", s.Phase, s.Jobs.Admitted, s.Jobs.Omitted, s.DiscoveryIncomplete, s.Alerts.Total, s.Checkpoints.Completed, s.Checkpoints.Failed, s.Checkpoints.Skipped, s.Checkpoints.Codes, s.Limits.Codes, s.Limits.DisplayTruncated)
 	if s.Checkpoints.Enabled != nil {
 		_, _ = fmt.Fprint(h, *s.Checkpoints.Enabled)
@@ -239,7 +246,11 @@ func stateText(u presentation.Update) string {
 	case "idle":
 		return "No active monitoring session\nUse rabiv report list to browse committed reports.\n"
 	case "stale":
-		return "Live updates unavailable\n" + text(u.Notice) + "\nCtrl+C to detach\n"
+		age := "Last received update: unavailable.\n"
+		if u.LastUpdateAge != nil {
+			age = fmt.Sprintf("Last received update: %d seconds ago.\n", max(0, int64(u.LastUpdateAge.Seconds())))
+		}
+		return "Live updates unavailable\n" + age + "Monitoring may still be running.\n" + text(u.Notice) + "\nCtrl+C to detach\n"
 	case "unavailable":
 		return "Monitoring view unavailable\nCheck service state and use rabiv report list.\n"
 	default:

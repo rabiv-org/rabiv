@@ -193,6 +193,8 @@ func (r Renderer) capturePanel(b *strings.Builder, s presentation.Snapshot, rema
 			b.WriteString(view + "\n")
 			if remaining <= 0 {
 				b.WriteString("Waiting for capture completion acknowledgement.\n")
+			} else if s.Jobs.Admitted == 0 && s.Capture.Ready != nil && *s.Capture.Ready {
+				b.WriteString("Capture ready. Start the intended CI jobs now.\n")
 			}
 		}
 		if s.Phase != "CAPTURING" && s.Capture.Outcome == "SUCCEEDED" {
@@ -204,9 +206,6 @@ func (r Renderer) capturePanel(b *strings.Builder, s presentation.Snapshot, rema
 	}
 	if s.Phase == "STARTING" {
 		b.WriteString("Waiting for capture readiness.\n")
-	}
-	if s.Jobs.Admitted == 0 && s.Capture != nil && s.Capture.Ready != nil && *s.Capture.Ready {
-		b.WriteString("Capture ready. Start the intended CI jobs now.\n")
 	}
 }
 
