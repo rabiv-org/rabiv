@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -32,6 +33,10 @@ func runPresentation(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
+	// NNP is thread-local. Keep preparation and the subsequent exec on the
+	// same OS thread so the child inherits the verified restriction.
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	if err = process.PrepareViewer(d.Principals.Operator.UID, d.Principals.Operator.GID, d.Groups.Report); err != nil {
 		return presentation.ErrPermission
 	}

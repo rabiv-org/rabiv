@@ -12,6 +12,7 @@ import (
 // Operator logins can have a nonempty bounding set; empty active capability
 // sets plus inherited NNP prevent obtaining file/setuid privileges on exec.
 // Acquisition roles retain the stronger CheckIdentity bounding-set contract.
+// The caller must keep its OS thread locked through preparation and exec.
 func PrepareViewer(uid, gid, report int) error {
 	if checkViewer(uid, gid, report, false) != nil || unix.Prctl(unix.PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != nil {
 		return ErrCredentials
@@ -29,7 +30,11 @@ func checkViewer(uid, gid, report int, nnp bool) error {
 	if err != nil || !validGroups(gid, groups, []int{report}) {
 		return ErrCredentials
 	}
-	b, err := os.ReadFile("/proc/self/status")
+	return checkViewerThread(uid, gid, nnp)
+}
+
+func checkViewerThread(uid, gid int, nnp bool) error {
+	b, err := os.ReadFile("/proc/thread-self/status")
 	if err != nil {
 		return ErrCredentials
 	}

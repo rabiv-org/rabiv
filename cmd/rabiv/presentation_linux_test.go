@@ -41,9 +41,9 @@ func TestUISubprocess(t *testing.T) {
 	switch os.Args[index+1] {
 	case "wait":
 		ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGINT)
-		defer stop()
 		_, _ = fmt.Fprintln(os.Stdout, "READY")
 		<-ctx.Done()
+		stop()
 		_, _ = fmt.Fprintln(os.Stdout, "DETACHED")
 		os.Exit(0)
 	case "fail":
