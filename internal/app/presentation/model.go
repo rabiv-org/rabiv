@@ -308,6 +308,7 @@ type History struct {
 	Invalid     int            `json:"invalid"`
 	Missing     int            `json:"missing"`
 	Partial     bool           `json:"partial"`
+	Truncated   bool           `json:"truncated"`
 }
 
 func Brief(s monitor.Summary) SessionBrief {

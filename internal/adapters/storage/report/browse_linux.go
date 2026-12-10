@@ -250,6 +250,7 @@ func (b *Browser) List(ctx context.Context, limit int) (presentation.History, er
 		h.Scanned++
 		if !presentation.ValidSession(entries[0].Name()) {
 			h.Invalid++
+			h.Partial = true
 			continue
 		}
 		if b.scanSummary(ctx, &h, entries[0].Name(), budget, limit) {
@@ -285,6 +286,7 @@ func (b *Browser) scanSummary(ctx context.Context, h *presentation.History, sess
 	})
 	if len(h.Sessions) > limit {
 		h.Sessions = h.Sessions[:limit]
+		h.Truncated = true
 	}
 	return false
 }

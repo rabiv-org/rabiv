@@ -69,6 +69,7 @@ func TestSnapshotBoundsUseActualGoEncodingAndKeepFullIdentities(t *testing.T) {
 	if _, err := DecodeSnapshot(raw); err != nil {
 		t.Fatal("bounded snapshot cannot be consumed", err)
 	}
+	t.Logf("encoded snapshot=%d bytes; non-row fields=%d bytes; rows admitted=%d, displayed=%d", len(raw), len(header), s.Jobs.Admitted, s.Jobs.Admitted-s.Jobs.Omitted)
 }
 
 func TestSnapshotStrictDecodingAndRecoveryRepresentation(t *testing.T) {
@@ -130,14 +131,18 @@ func TestSafeTextHandlesControlSequencesBidiAndUTF8Bounds(t *testing.T) {
 }
 
 func BenchmarkProjectionAndFreeze(b *testing.B) {
-	a := NewAccumulator(1024)
-	for i := 0; i < 1024; i++ {
-		a.Observe(monitor.Observation{SessionID: "session", Job: &monitor.ObservedJob{ID: fmt.Sprint(i + 1), Name: "normal", CIStatus: "running", Binding: "MATCHED", State: "ADMITTED"}})
-	}
-	b.ReportAllocs()
-	b.ResetTimer()
-	for i := 0; i < b.N; i++ {
-		a.Observe(monitor.Observation{SessionID: "session", Job: &monitor.ObservedJob{ID: "1", Name: "normal", CIStatus: "running", Binding: "MATCHED", State: "ADMITTED"}})
-		_ = a.Freeze()
+	for _, count := range []int{128, 1024} {
+		b.Run(fmt.Sprint(count), func(b *testing.B) {
+			a := NewAccumulator(count)
+			for i := 0; i < count; i++ {
+				a.Observe(monitor.Observation{SessionID: "session", Job: &monitor.ObservedJob{ID: fmt.Sprint(i + 1), Name: "normal", CIStatus: "running", Binding: "MATCHED", State: "ADMITTED"}})
+			}
+			b.ReportAllocs()
+			b.ResetTimer()
+			for i := 0; i < b.N; i++ {
+				a.Observe(monitor.Observation{SessionID: "session", Job: &monitor.ObservedJob{ID: "1", Name: "normal", CIStatus: "running", Binding: "MATCHED", State: "ADMITTED"}})
+				_ = a.Freeze()
+			}
+		})
 	}
 }

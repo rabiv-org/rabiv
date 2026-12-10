@@ -143,3 +143,11 @@ func TestWatchRecoveryDeadlineAndSequenceConflicts(t *testing.T) {
 		t.Fatal("unbounded recovery")
 	}
 }
+
+func TestActiveUnitWithoutUsableIdentityIsUnavailable(t *testing.T) {
+	w, s, _ := watcherFixture()
+	s.unit.ControlGroup = ""
+	if u := w.Step(t.Context()); u.State != "unavailable" || u.Err == nil {
+		t.Fatal("unknown active identity presented as idle")
+	}
+}

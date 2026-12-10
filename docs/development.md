@@ -71,6 +71,11 @@ test invocation; the Go wrapper runs Python regressions within that invocation.
 Do not add a second harness run to CI. Tagged compile/vet/lint checks do not
 execute VM or credential-dependent integration tests.
 
+`make core-deps-check` also prevents terminal/UI packages from entering production
+Core or privileged-test dependency graphs. Core and internal UI share module
+selection: compare selected versions for Core when changing UI dependencies,
+even when the import guard passes. Do not run UI test binaries as root.
+
 Vulnerability check:
 make vuln
 

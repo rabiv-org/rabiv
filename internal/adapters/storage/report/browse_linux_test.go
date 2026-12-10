@@ -129,3 +129,91 @@ func TestBrowserRejectsHardlinksSymlinksAndBadMetadata(t *testing.T) {
 		})
 	}
 }
+
+func TestHistoryIsBoundedAndDoesNotReadAssessmentChannels(t *testing.T) {
+	b, _, _ := browserFixture(t)
+	if _, err := b.summary(t.Context(), "session", nil, &readBudget{left: 1}); !errors.Is(err, errReadBudget) {
+		t.Fatal("read budget bypassed", err)
+	}
+	if err := os.Chmod(filepath.Join(b.cfg.Root, "session/assessments.json"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	h, err := b.List(t.Context(), 1)
+	if err != nil || len(h.Sessions) != 1 || h.Partial {
+		t.Fatal("summary list depended on job channel", err)
+	}
+	if err = os.Mkdir(filepath.Join(b.cfg.Root, "missing"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	h, err = b.List(t.Context(), 1)
+	if err != nil || !h.Partial || h.Missing != 1 || len(h.Sessions) != 1 {
+		t.Fatalf("incomplete discovery hidden: %+v %v", h, err)
+	}
+}
+
+func TestHistoryDisclosesUnrecognizedEntries(t *testing.T) {
+	b, _, _ := browserFixture(t)
+	if err := os.Mkdir(filepath.Join(b.cfg.Root, "not-a-session!"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	h, err := b.List(t.Context(), 20)
+	if err != nil || !h.Partial || h.Invalid != 1 || len(h.Sessions) != 1 {
+		t.Fatalf("unrecognized entry hidden: %+v %v", h, err)
+	}
+}
+
+func TestHistoryLimitRetainsNewestAndDisclosesDisplayTruncation(t *testing.T) {
+	b, _, s := browserFixture(t)
+	h := presentation.History{Sessions: []presentation.SessionBrief{{SessionID: "older", StartedAt: s.StartedAt.Add(-time.Hour)}}}
+	if b.scanSummary(t.Context(), &h, s.SessionID, &readBudget{left: 64 << 20}, 1) || len(h.Sessions) != 1 || h.Sessions[0].SessionID != s.SessionID || !h.Truncated || h.Partial {
+		t.Fatalf("listing limit conflated with failed discovery: %+v", h)
+	}
+}
+
+func TestBrowserRejectsMisbindingEvenWithMatchingObjectDigest(t *testing.T) {
+	mutations := map[string]func(*monitor.JobReport){
+		"session":    func(r *monitor.JobReport) { r.Assessment.SessionID = "other-session" },
+		"workflow":   func(r *monitor.JobReport) { r.Assessment.WorkflowID = "workflow-other" },
+		"assessment": func(r *monitor.JobReport) { r.Assessment.AssessmentID = "assessment-other" },
+		"job": func(r *monitor.JobReport) {
+			r.Job.Build.Identity.JobID = "22"
+			r.Assessment.Build = r.Job.Build
+		},
+		"config": func(r *monitor.JobReport) { r.ConfigDigest = acquire.Hash([]byte("other")) },
+		"policy": func(r *monitor.JobReport) { r.Assessment.Policy.Digest = acquire.Hash([]byte("other")) },
+		"status": func(r *monitor.JobReport) { r.Status, r.Assessment.Status = verify.Violation, verify.Violation },
+	}
+	for name, mutate := range mutations {
+		t.Run(name, func(t *testing.T) {
+			b, _, s := browserFixture(t)
+			path := filepath.Join(b.cfg.Root, s.SessionID, "assessments/committed/object-assessment-job")
+			raw, err := os.ReadFile(path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			r, err := monitor.DecodeReport(raw)
+			if err != nil {
+				t.Fatal("invalid fixture", err)
+			}
+			mutate(&r)
+			data, _ := json.Marshal(r)
+			if _, err := monitor.DecodeReport(data); err != nil {
+				t.Fatal("fixture must pass standalone report validation", err)
+			}
+			if err := os.Chmod(path, 0600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(path, data, 0440); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.Chmod(path, 0440); err != nil {
+				t.Fatal(err)
+			}
+			s.Jobs[0].Report.Digest = acquire.Hash(data)
+			summary, _ := json.Marshal(s)
+			if _, err := b.Job(t.Context(), presentation.SummaryRecord{Value: s, Bytes: summary}, "21"); !errors.Is(err, presentation.ErrInvalid) {
+				t.Fatal("accepted correctly hashed but misbound report", err)
+			}
+		})
+	}
+}

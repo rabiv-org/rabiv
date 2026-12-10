@@ -107,7 +107,10 @@ func (w *Watcher) serviceGate(ctx context.Context, unit ServiceState, now time.T
 		if unit.ActiveState == "activating" {
 			return w.starting(now), true
 		}
-		return Update{State: "idle", Done: true, Err: ErrNoSession}, true
+		if unit.ActiveState == "inactive" && unit.MainPID == 0 {
+			return Update{State: "idle", Done: true, Err: ErrNoSession}, true
+		}
+		return Update{State: "unavailable", Done: true, Err: ErrUnavailable}, true
 	}
 	if w.identity.InvocationID == "" && unit.Running() {
 		w.identity = Identity{InvocationID: unit.InvocationID, BootID: unit.BootID}
