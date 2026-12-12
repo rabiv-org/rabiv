@@ -111,6 +111,7 @@ func (e Engine) acceptCheckpoint(s *sessionState, result checkpointCompletion) {
 		stats.Alerts++
 		s.summary.ProvisionalAlerts = true
 		e.emit(Event{Kind: "EARLY_ALERT", SessionID: s.summary.SessionID, JobID: alert.Build.JobID, Status: verify.Violation, Reference: result.reply.Reference, Alert: alert})
+		e.observe(Observation{SessionID: s.summary.SessionID, Alert: &ObservedAlert{ID: alert.ID, JobID: alert.Build.JobID, RuleID: alert.RuleID, RuleType: string(alert.RuleType), Kind: string(alert.Kind), Value: alert.Value, Port: alert.Port, At: alert.At, Total: stats.Alerts}})
 	}
 }
 

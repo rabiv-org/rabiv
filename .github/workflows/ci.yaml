@@ -41,6 +41,9 @@ jobs:
       - name: Vet
         run: go vet ./...
 
+      - name: Keep UI initialization outside Core and privileged tests
+        run: make core-deps-check
+
       - name: Compile opt-in tests without executing binaries
         run: go test -tags=rabiv_integration,rabiv_vmtest -exec=/usr/bin/true ./...
 

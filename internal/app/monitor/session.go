@@ -72,6 +72,7 @@ type Engine struct {
 	Control                    Control
 	Reports                    Reports
 	Notify                     func(Event)
+	Observe                    func(Observation)
 }
 
 type sessionState struct {
@@ -97,10 +98,12 @@ func (e Engine) Run(ctx context.Context) (Summary, artifact.ObjectReference, err
 		cleanupErr := e.finishSession(ctx, &s.summary, time.Now().Add(60*time.Second))
 		return s.summary, zero, errors.Join(err, cleanupErr)
 	}
+	e.phase(&s, "STARTING")
 	e.captureAndDiscover(ctx, &s)
 	s.summary.Interrupted = s.summary.Interrupted || ctx.Err() != nil
 	deadline := e.finalize(ctx, &s)
 	grace := time.Duration(e.Config.Limits.FinalizationSeconds) * time.Second
+	e.phase(&s, "FINALIZING")
 	_ = e.finishSession(ctx, &s.summary, deadline.Add(-grace/20))
 	s.summary.Interrupted = s.summary.Interrupted || ctx.Err() != nil
 	s.summary.FinishedAt = time.Now().UTC()
@@ -110,7 +113,7 @@ func (e Engine) Run(ctx context.Context) (Summary, artifact.ObjectReference, err
 	if err != nil {
 		return s.summary, zero, err
 	}
-	if !s.summary.complete() {
+	if !s.summary.Complete() {
 		return s.summary, ref, ErrSession
 	}
 	return s.summary, ref, nil
@@ -134,7 +137,8 @@ func (e Engine) finishSession(ctx context.Context, s *Summary, deadline time.Tim
 	return nil
 }
 
-func (s Summary) complete() bool {
+// Complete is the existing operational completion predicate, not a security verdict.
+func (s Summary) Complete() bool {
 	if len(s.Codes) > 0 || s.DiscoveryIncomplete || s.Interrupted || len(s.Jobs) == 0 || s.Provisional.Failed > 0 || s.Provisional.Capture != nil && s.Provisional.Capture.Failed > 0 {
 		return false
 	}
@@ -157,6 +161,7 @@ func (e Engine) poll(ctx context.Context, s *sessionState) {
 }
 
 func (e Engine) acceptDiscovery(s *sessionState, page int, r Reply, err error) int {
+	defer e.observeDiscovery(s, r.Jobs)
 	// A partial admission page still carries valid updates for known jobs.
 	// Only session-wide exhaustion stops background work and preserves the
 	// remaining operation reserve, including during post-capture polling.
