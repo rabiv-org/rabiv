@@ -141,10 +141,7 @@ func (d *streamDisplay) write(out io.Writer, r Renderer, u presentation.Update, 
 			return nil
 		}
 		d.previous = key
-		view = r.Live(*u.Snapshot, u.Remaining, "")
-		if u.Notice != "" {
-			view += text(u.Notice) + "\n"
-		}
+		view = r.live(*u.Snapshot, u.Remaining, "", u.Notice)
 	case u.State != d.state && !u.Done:
 		view = stateText(u)
 	}
@@ -250,11 +247,9 @@ func (m watchModel) View() tea.View {
 		return tea.NewView(m.renderer.Summary(m.update.Summary.Value))
 	}
 	if m.update.Snapshot != nil && m.update.State == "live" {
-		view := m.renderer.Live(*m.update.Snapshot, max(0, m.deadline.Sub(m.now)), m.spinner.View())
-		if m.update.Notice != "" {
-			view += text(m.update.Notice) + "\n"
-		}
-		return tea.NewView(view)
+		view := m.renderer.live(*m.update.Snapshot, max(0, m.deadline.Sub(m.now)), m.spinner.View(), m.update.Notice)
+		// Tea counts a trailing newline as another row; streams keep theirs.
+		return tea.NewView(strings.TrimSuffix(view, "\n"))
 	}
 	return tea.NewView(stateText(m.update))
 }

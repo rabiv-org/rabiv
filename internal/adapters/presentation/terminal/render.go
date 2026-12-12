@@ -23,14 +23,59 @@ func (r Renderer) paint(s, kind string) string {
 	if !r.Color {
 		return s
 	}
+	if color := r.palette(kind); color != "" {
+		style := lipgloss.NewStyle().Foreground(lipgloss.Color(color))
+		lines := strings.Split(s, "\n")
+		// Multiline styling pads short/empty lines; color must not change text.
+		for i, line := range lines {
+			if line != "" {
+				lines[i] = style.Render(line)
+			}
+		}
+		return strings.Join(lines, "\n")
+	}
+	return s
+}
+
+func (r Renderer) palette(kind string) string {
 	colors := map[string]string{"active": "#286bb0", "warning": "#a66912", "error": "#c43e49", "complete": "#27844b"}
 	if r.Dark {
 		colors = map[string]string{"active": "#75b4f2", "warning": "#e7b454", "error": "#f78086", "complete": "#78cf98"}
 	}
-	if color, ok := colors[kind]; ok {
-		return lipgloss.NewStyle().Foreground(lipgloss.Color(color)).Render(s)
+	return colors[kind]
+}
+
+func (r Renderer) bold(s string) string {
+	if !r.Color {
+		return s
 	}
-	return s
+	return lipgloss.NewStyle().Bold(true).Render(s)
+}
+
+func (r Renderer) width() int {
+	if r.Width <= 0 {
+		return 80
+	}
+	return r.Width
+}
+
+func pad(s string, width int) string {
+	return s + strings.Repeat(" ", max(0, width-ansi.StringWidth(s)))
+}
+
+func (r Renderer) pair(left, right string) string {
+	space := r.width() - ansi.StringWidth(left) - ansi.StringWidth(right)
+	if space < 2 {
+		return left + "\n" + right + "\n"
+	}
+	return left + strings.Repeat(" ", space) + right + "\n"
+}
+
+func plural(n uint64, singular string) string {
+	if n == 1 {
+		return singular
+	}
+	return singular + "s"
 }
 
 func text(s string) string { safe, _ := presentation.SafeText(s, 256); return safe }
@@ -74,33 +119,30 @@ func (r Renderer) Summary(s monitor.Summary) string {
 	if s.Complete() {
 		completion = r.paint("Completed", "complete")
 	}
-	fmt.Fprintf(&b, "Session summary — %s\n%s\n%s · %s elapsed\n\n", completion, s.SessionID, s.StartedAt.UTC().Format("02 Jan 2006, 15:04:05 UTC"), s.FinishedAt.Sub(s.StartedAt).Round(time.Second))
+	b.WriteString(r.pair(r.bold("Session summary"), completion))
+	fmt.Fprintf(&b, "%s\n%s · %s elapsed\n\n", s.SessionID, s.StartedAt.UTC().Format("02 Jan 2006, 15:04 UTC"), s.FinishedAt.Sub(s.StartedAt).Round(time.Second))
 	stats := presentation.Brief(s)
-	fmt.Fprintf(&b, "%d of %d assessed · %d violations\n\n", stats.Assessed, stats.Admitted, stats.Violations)
-	for _, row := range s.Jobs[:min(len(s.Jobs), r.rowLimit())] {
-		status := "Not assessed"
-		if row.State == "ASSESSED" {
-			status = r.verdict(row.Status)
-		}
-		fmt.Fprintf(&b, "%s  %s\n", row.JobID, status)
-		if len(row.Codes) > 0 {
-			fmt.Fprintf(&b, "  %s\n", codes(row.Codes))
-		}
+	violations := fmt.Sprintf("%d %s", stats.Violations, plural(uint64(stats.Violations), "violation"))
+	if stats.Violations > 0 {
+		violations = r.paint(violations, "error")
 	}
+	b.WriteString(r.pair(fmt.Sprintf("%d of %d assessed", stats.Assessed, stats.Admitted), violations) + "\n")
+	r.summaryJobs(&b, s.Jobs)
 	if extra := len(s.Jobs) - r.rowLimit(); extra > 0 {
-		fmt.Fprintf(&b, "+ %d more jobs; use --format json for the complete stored summary\n", extra)
+		fmt.Fprintf(&b, "+ %d more %s; use --format json for the complete stored summary\n", extra, plural(uint64(extra), "job"))
 	}
 	if len(s.Jobs) == 0 {
-		b.WriteString("No jobs admitted. This is not a complete session.\n")
+		b.WriteString("No jobs assessed.\nNo jobs were admitted during this session.\n")
 	}
 	if s.DiscoveryIncomplete {
-		b.WriteString(r.paint("Discovery incomplete; admitted jobs are not all CI jobs.\n", "warning"))
+		b.WriteString("\n" + r.paint("Discovery incomplete\n", "warning"))
+		b.WriteString("Additional CI jobs may not have been discovered.\nThe results above cover admitted jobs only.\n")
 	}
 	if s.Interrupted {
 		b.WriteString(r.paint("Monitoring was interrupted.\n", "warning"))
 	}
-	if s.ExcludedObservations > 0 {
-		fmt.Fprintf(&b, "%d excluded discovery observations (not unique jobs).\n", s.ExcludedObservations)
+	if s.ExcludedObservations > 0 || len(s.Excluded) > 0 {
+		fmt.Fprintf(&b, "%d excluded %s · %d retained %s\nCounts do not represent unique jobs.\n", s.ExcludedObservations, plural(s.ExcludedObservations, "observation"), len(s.Excluded), entryNoun(len(s.Excluded)))
 	}
 	if s.ExcludedTruncated {
 		b.WriteString("Excluded discovery details were truncated.\n")
@@ -108,20 +150,83 @@ func (r Renderer) Summary(s monitor.Summary) string {
 	if len(s.Codes) > 0 {
 		fmt.Fprintf(&b, "Session issues: %s\n", codes(s.Codes))
 	}
-	r.checkpoints(&b, summaryCheckpoints(s.Provisional), s.Provisional.Alerts)
-	fmt.Fprintf(&b, "\nInspect a job: rabiv report show --session %s --job ID\n", s.SessionID)
-	return b.String()
+	r.checkpoints(&b, summaryCheckpoints(s.Provisional))
+	r.checkpointAlerts(&b, summaryCheckpoints(s.Provisional), s.Provisional.Alerts, false)
+	if job := inspectionJob(s.Jobs); job != "" {
+		fmt.Fprintf(&b, "\nrabiv report show --session %s --job %s\n", s.SessionID, job)
+	}
+	return ansi.Wrap(b.String(), r.width(), "")
+}
+
+func entryNoun(n int) string {
+	if n == 1 {
+		return "entry"
+	}
+	return "entries"
+}
+
+func (r Renderer) summaryJobs(b *strings.Builder, jobs []monitor.JobSummary) {
+	rows := jobs[:min(len(jobs), r.rowLimit())]
+	idWidth := len("JOB ID")
+	for _, row := range rows {
+		idWidth = max(idWidth, ansi.StringWidth(row.JobID))
+	}
+	wide := r.width() >= idWidth+2+len("No violation observed")
+	if len(rows) > 0 && wide {
+		fmt.Fprintf(b, "%s  ASSESSMENT\n", pad("JOB ID", idWidth))
+	}
+	for _, row := range rows {
+		status := "Not assessed"
+		if row.State == "ASSESSED" {
+			status = r.verdict(row.Status)
+		}
+		if wide {
+			fmt.Fprintf(b, "%s  %s\n", pad(row.JobID, idWidth), status)
+		} else {
+			fmt.Fprintf(b, "Job %s\n  %s\n", row.JobID, status)
+		}
+		if len(row.Codes) > 0 {
+			fmt.Fprintf(b, "  %s\n", codes(row.Codes))
+		}
+	}
+}
+
+func inspectionJob(jobs []monitor.JobSummary) string {
+	first := ""
+	for _, row := range jobs {
+		if row.State != "ASSESSED" || row.Report == nil || row.Report.Validate() != nil {
+			continue
+		}
+		if row.Status == verify.Violation {
+			return row.JobID
+		}
+		if first == "" {
+			first = row.JobID
+		}
+	}
+	return first
 }
 
 func (r Renderer) History(h presentation.History) string {
 	var b strings.Builder
-	b.WriteString("Monitoring sessions\n\n")
+	b.WriteString(r.bold("Sessions") + "\n\n")
+	wide := r.width() >= 55
+	if wide && len(h.Sessions) > 0 {
+		fmt.Fprintf(&b, "%s%s%sRESULT\n", pad("STARTED (UTC)", 20), pad("ASSESSED", 11), pad("VIOLATIONS", 14))
+	}
 	for _, s := range h.Sessions {
 		state := "Incomplete"
 		if s.Complete {
-			state = "Completed"
+			state = r.paint("Completed", "complete")
+		} else {
+			state = r.paint(state, "warning")
 		}
-		fmt.Fprintf(&b, "%s  %s\n  %d/%d assessed · %d violations · %s\n", s.StartedAt.UTC().Format("02 Jan 2006 15:04:05 UTC"), s.SessionID, s.Assessed, s.Admitted, s.Violations, state)
+		if wide {
+			fmt.Fprintf(&b, "%s%s%s%s\n", pad(s.StartedAt.UTC().Format("02 Jan 2006 15:04"), 20), pad(fmt.Sprintf("%d/%d", s.Assessed, s.Admitted), 11), pad(fmt.Sprint(s.Violations), 14), state)
+		} else {
+			fmt.Fprintf(&b, "%s\nStarted (UTC): %s\nAssessed: %d/%d\nViolations: %d\n", state, s.StartedAt.UTC().Format("02 Jan 2006 15:04"), s.Assessed, s.Admitted, s.Violations)
+		}
+		fmt.Fprintf(&b, "%s\n\n", s.SessionID)
 	}
 	if len(h.Sessions) == 0 && !h.Partial {
 		b.WriteString("No committed sessions.\n")
@@ -132,34 +237,14 @@ func (r Renderer) History(h presentation.History) string {
 	if h.Truncated {
 		b.WriteString("Additional committed sessions not displayed because of --limit.\n")
 	}
-	b.WriteString("\nOpen a session: rabiv report show --session ID\n")
-	return b.String()
-}
-
-func (r Renderer) Live(s presentation.Snapshot, remaining time.Duration, spin string) string {
-	var b strings.Builder
-	phase, kind := liveHeading(s, remaining)
-	if spin != "" && s.Phase != "CAPTURING" {
-		phase = spin + " " + phase
+	if len(h.Sessions) > 0 {
+		fmt.Fprintf(&b, "Showing %d %s", len(h.Sessions), plural(uint64(len(h.Sessions)), "session"))
+		if h.Partial {
+			b.WriteString(" from the scanned entries")
+		}
+		b.WriteString("\n\nOpen a session: rabiv report show --session ID\n")
 	}
-	b.WriteString(r.paint(phase, kind) + "\n")
-	r.capturePanel(&b, s, remaining)
-	r.jobPanel(&b, s)
-	r.checkpoints(&b, s.Checkpoints, s.Alerts.Total)
-	for _, a := range s.Alerts.Recent {
-		fmt.Fprintf(&b, "  Provisional · Job %s · %s (%s)\n    %s · %s · %s\n", a.JobID, text(a.RuleID), text(a.RuleType), text(a.Kind), alertValue(a), a.At.UTC().Format("15:04:05.000 UTC"))
-	}
-	if s.Alerts.DetailsOmitted > 0 {
-		fmt.Fprintf(&b, "%d earlier alert summaries not displayed\n", s.Alerts.DetailsOmitted)
-	}
-	if s.Limits.DisplayTruncated > 0 {
-		fmt.Fprintf(&b, "%d display entries shortened\n", s.Limits.DisplayTruncated)
-	}
-	if len(s.Limits.Codes) > 0 {
-		fmt.Fprintf(&b, "Live data limitations: %s\n", codes(s.Limits.Codes))
-	}
-	b.WriteString("\nCtrl+C to detach\n")
-	return b.String()
+	return ansi.Wrap(b.String(), r.width(), "")
 }
 
 func liveHeading(s presentation.Snapshot, remaining time.Duration) (string, string) {
@@ -180,63 +265,126 @@ func liveHeading(s presentation.Snapshot, remaining time.Duration) (string, stri
 	return phases[s.Phase], "active"
 }
 
-func (r Renderer) capturePanel(b *strings.Builder, s presentation.Snapshot, remaining time.Duration) {
-	if s.Capture != nil {
-		if s.Phase == "CAPTURING" && s.Capture.Outcome == "PENDING" {
-			fmt.Fprintf(b, "Estimated time remaining  %s\n", countdown(remaining))
-			bar := progress.New(progress.WithWidth(min(60, max(8, r.Width-2))), progress.WithoutPercentage())
-			fraction := 1 - remaining.Seconds()/float64(*s.Capture.DurationSeconds)
-			view := bar.ViewAs(max(0, min(1, fraction)))
-			if !r.Color {
-				view = ansi.Strip(view)
-			}
-			b.WriteString(view + "\n")
-			if remaining <= 0 {
-				b.WriteString("Waiting for capture completion acknowledgement.\n")
-			} else if s.Jobs.Admitted == 0 && s.Capture.Ready != nil && *s.Capture.Ready {
-				b.WriteString("Capture ready. Start the intended CI jobs now.\n")
-			}
-		}
-		if s.Phase != "CAPTURING" && s.Capture.Outcome == "SUCCEEDED" {
-			b.WriteString(r.paint("Capture completed\n", "complete"))
-		}
-		if s.Phase != "CAPTURING" && s.Capture.Outcome != "SUCCEEDED" && s.Capture.Outcome != "PENDING" {
-			b.WriteString(r.paint("Capture did not complete successfully; independent processing may continue.\n", "warning"))
-		}
-	}
+func (r Renderer) capturePanel(b *strings.Builder, s presentation.Snapshot, remaining time.Duration, spin string) {
 	if s.Phase == "STARTING" {
 		b.WriteString("Waiting for capture readiness.\n")
 	}
+	if s.Capture == nil || s.Phase != "CAPTURING" || s.Capture.Outcome != "PENDING" {
+		return
+	}
+	if remaining > 0 {
+		b.WriteString("\nEstimated time remaining\n")
+	}
+	b.WriteString(r.bold(countdown(remaining)) + "\n")
+	bar := progress.New(progress.WithWidth(min(60, max(1, r.width()-2))), progress.WithFillCharacters('━', '─'), progress.WithoutPercentage())
+	bar.FullColor = lipgloss.Color(r.palette("active"))
+	bar.EmptyColor = lipgloss.Color("#546373")
+	if r.Dark {
+		bar.EmptyColor = lipgloss.Color("#9baabd")
+	}
+	fraction := 1 - remaining.Seconds()/float64(*s.Capture.DurationSeconds)
+	view := bar.ViewAs(max(0, min(1, fraction)))
+	if !r.Color {
+		view = ansi.Strip(view)
+	}
+	b.WriteString(view + "\n")
+	if remaining <= 0 {
+		b.WriteString("\n")
+		if spin != "" {
+			b.WriteString(r.paint(spin, "active") + " ")
+		}
+		b.WriteString("Waiting for capture completion acknowledgement.\n")
+	} else if s.Jobs.Admitted == 0 && s.Capture.Ready != nil && *s.Capture.Ready {
+		b.WriteString("Capture ready. Start the intended CI jobs now.\n")
+	}
 }
 
-func (r Renderer) jobPanel(b *strings.Builder, s presentation.Snapshot) {
-	fmt.Fprintf(b, "\n%d jobs admitted\n", s.Jobs.Admitted)
-	limit := min(len(s.Jobs.Rows), r.rowLimit())
-	for _, j := range s.Jobs.Rows[:limit] {
-		name := text(j.Name)
-		space := max(8, r.Width-ansi.StringWidth(j.ID)-2)
-		if r.Width > 0 && r.Width < 60 {
-			fmt.Fprintf(b, "%s\n  %s\n  CI: %s", j.ID, ansi.Truncate(name, max(8, r.Width-2), "…"), ciStatus(j.CIStatus))
-		} else {
-			fmt.Fprintf(b, "%s  %s\n  CI: %s", j.ID, ansi.Truncate(name, space, "…"), ciStatus(j.CIStatus))
+func (r Renderer) jobPanel(s presentation.Snapshot, budget int) string {
+	var heading strings.Builder
+	var rows []string
+	shortened := []int{0}
+	switch {
+	case s.Phase != "CAPTURING":
+		fmt.Fprintf(&heading, "%d %s admitted\n", s.Jobs.Admitted, plural(uint64(s.Jobs.Admitted), "job"))
+	case s.Jobs.Admitted == 0:
+		heading.WriteString("No jobs admitted yet.\n")
+	default:
+		fmt.Fprintf(&heading, "Jobs · %d\n", s.Jobs.Admitted)
+		rows, shortened = r.liveJobRows(s.Jobs)
+	}
+	footer := func(shown int) string {
+		var b strings.Builder
+		if shortened[shown] > 0 {
+			fmt.Fprintf(&b, "%d job %s shortened for display.\n", shortened[shown], plural(uint64(shortened[shown]), "name"))
 		}
-		if j.State == "ASSESSED" {
-			fmt.Fprintf(b, " · %s", r.verdict(j.Status))
+		if hidden := len(s.Jobs.Rows) - shown; s.Phase == "CAPTURING" && hidden > 0 {
+			fmt.Fprintf(&b, "+ %d more display rows\n", hidden)
 		}
-		if j.Binding != "MATCHED" {
-			fmt.Fprintf(b, " · Binding: %s", text(j.Binding))
+		if s.Jobs.Omitted > 0 {
+			fmt.Fprintf(&b, "%d job rows omitted from live projection\n", s.Jobs.Omitted)
 		}
-		b.WriteByte('\n')
+		return ansi.Wrap(b.String(), r.width(), "")
 	}
-	if hidden := len(s.Jobs.Rows) - limit; hidden > 0 {
-		fmt.Fprintf(b, "+ %d more display rows\n", hidden)
+	return fitLiveRows(ansi.Wrap(heading.String(), r.width(), ""), rows, footer, budget)
+}
+
+type jobColumns struct {
+	id, name int
+	wide     bool
+}
+
+func (r Renderer) liveJobRows(jobs presentation.Jobs) ([]string, []int) {
+	limit := min(len(jobs.Rows), r.rowLimit())
+	columns := jobColumns{id: len("JOB ID")}
+	ciWidth := len("CI STATUS")
+	for _, j := range jobs.Rows[:limit] {
+		columns.id = max(columns.id, ansi.StringWidth(j.ID))
+		ciWidth = max(ciWidth, ansi.StringWidth(ciStatus(j.CIStatus)))
 	}
-	if s.Jobs.Omitted > 0 {
-		fmt.Fprintf(b, "%d job rows omitted from live projection\n", s.Jobs.Omitted)
+	columns.name = min(32, r.width()-columns.id-ciWidth-4)
+	columns.wide = r.width() >= 60 && columns.name >= 8
+	rows := make([]string, 0, limit)
+	shortened := []int{0}
+	for i, j := range jobs.Rows[:limit] {
+		row, cut := r.liveJobRow(j, columns)
+		if i == 0 && columns.wide {
+			row = fmt.Sprintf("%s  %s  CI STATUS\n", pad("JOB ID", columns.id), pad("NAME", columns.name)) + row
+		}
+		rows = append(rows, ansi.Wrap(row, r.width(), ""))
+		shortened = append(shortened, shortened[i])
+		if cut {
+			shortened[i+1]++
+		}
 	}
-	if s.DiscoveryIncomplete {
-		b.WriteString("Discovery incomplete; admitted count does not cover all CI jobs.\n")
+	return rows, shortened
+}
+
+func (r Renderer) liveJobRow(j presentation.Job, columns jobColumns) (string, bool) {
+	var b strings.Builder
+	name := text(j.Name)
+	available := max(1, r.width()-2)
+	if columns.wide {
+		available = columns.name
 	}
+	display := ansi.Truncate(name, available, "…")
+	if columns.wide {
+		fmt.Fprintf(&b, "%s  %s  %s", pad(j.ID, columns.id), pad(display, columns.name), r.styledCIStatus(j.CIStatus))
+	} else {
+		fmt.Fprintf(&b, "%s\n  %s\n  CI: %s", j.ID, display, r.styledCIStatus(j.CIStatus))
+	}
+	if j.State == "ASSESSED" {
+		fmt.Fprintf(&b, "\n  Assessment: %s", r.verdict(j.Status))
+	}
+	if j.Binding != "MATCHED" {
+		fmt.Fprintf(&b, " · Binding: %s", text(j.Binding))
+	}
+	b.WriteByte('\n')
+	return b.String(), display != name
+}
+
+func (r Renderer) styledCIStatus(status string) string {
+	kind := map[string]string{"running": "active", "success": "complete", "failed": "error"}[status]
+	return r.paint(ciStatus(status), kind)
 }
 
 func ciStatus(s string) string {
@@ -272,23 +420,78 @@ func summaryCheckpoints(p monitor.ProvisionalSummary) presentation.Checkpoints {
 	return presentation.Checkpoints{Enabled: enabled, Requested: p.Requested, Completed: p.Completed, Coalesced: p.Coalesced, Skipped: p.Skipped, Failed: p.Failed, Omitted: p.Omitted, Codes: p.Codes, Capture: p.Capture}
 }
 
-func (r Renderer) checkpoints(b *strings.Builder, c presentation.Checkpoints, alerts int) {
+func (r Renderer) checkpoints(b *strings.Builder, c presentation.Checkpoints) {
+	b.WriteString("\n" + r.bold("Early evaluation") + "\n")
+	enabled := c.Enabled != nil && *c.Enabled
 	if c.Enabled == nil {
-		b.WriteString("Early evaluation not established.\n")
+		b.WriteString("Early evaluation availability is not established.\n")
 	} else if !*c.Enabled {
 		b.WriteString("Early evaluation disabled.\n")
 	}
-	if alerts > 0 {
-		fmt.Fprintf(b, "%d provisional early alerts\n", alerts)
+	if enabled || c.Completed > 0 || c.Skipped > 0 || c.Failed > 0 {
+		fmt.Fprintf(b, "%d completed · %d skipped · %d failed\n", c.Completed, c.Skipped, c.Failed)
 	}
-	if c.Failed > 0 || c.Skipped > 0 || c.Omitted > 0 {
-		fmt.Fprintf(b, "Early evaluation limited: %d failed, %d skipped, %d omitted findings.\n", c.Failed, c.Skipped, c.Omitted)
+	if c.Failed > 0 {
+		b.WriteString(r.paint("Early evaluation has reported failures.\n", "error"))
+	} else if enabled && c.Completed == 0 {
+		b.WriteString("No completed early evaluation yet.\n")
 	}
-	if c.Capture != nil && (c.Capture.Failed > 0 || c.Capture.Exhausted) {
+	if c.Omitted > 0 {
+		fmt.Fprintf(b, "%d %s omitted from early evaluation.\n", c.Omitted, plural(c.Omitted, "finding"))
+	}
+	if checkpointPublicationLimited(c) {
 		fmt.Fprintf(b, "Capture checkpoint publication limited: failed=%d, exhausted=%t.\n", c.Capture.Failed, c.Capture.Exhausted)
 	}
-	if len(c.Codes) > 0 {
-		fmt.Fprintf(b, "Early evaluation: %s\n", codes(c.Codes))
+	checkpointDetails(b, c.Codes)
+}
+
+func checkpointPublicationLimited(c presentation.Checkpoints) bool {
+	return c.Capture != nil && (c.Capture.Failed > 0 || c.Capture.Exhausted)
+}
+
+func canReportNoAlerts(c presentation.Checkpoints) bool {
+	return c.Enabled != nil && *c.Enabled && c.Completed > 0 && c.Failed == 0 && c.Omitted == 0 && !checkpointPublicationLimited(c)
+}
+
+func (r Renderer) checkpointAlerts(b *strings.Builder, c presentation.Checkpoints, alerts int, live bool) {
+	switch {
+	case alerts > 0:
+		fmt.Fprintf(b, "%s  %s\n", r.paint(fmt.Sprintf("Early alerts · %d", alerts), "error"), r.paint("Provisional", "warning"))
+	case live && canReportNoAlerts(c):
+		b.WriteString("No provisional alerts reported.\n")
+	case c.Enabled != nil && *c.Enabled || c.Completed > 0 || c.Failed > 0:
+		b.WriteString("0 provisional alerts\n")
+	}
+}
+
+func checkpointDetails(b *strings.Builder, values []string) {
+	skipLabels := map[string]string{
+		"UNCHANGED":                        "No new checkpoint or job metadata to evaluate.",
+		"INSUFFICIENT_CHECKPOINT_DEADLINE": "Insufficient time for safe evaluation and terminal acknowledgement.",
+		"NOT_READY":                        "Checkpoint evaluation was not ready.",
+		"NO_TARGETS":                       "No eligible targets were available for checkpoint evaluation.",
+		"BUDGET_EXHAUSTED":                 "Checkpoint evaluation budget exhausted.",
+		"METADATA_BUDGET_EXHAUSTED":        "Checkpoint metadata budget exhausted.",
+		"OPERATION_BUDGET_EXHAUSTED":       "Operation budget exhausted.",
+		"CHECKPOINT_SKIPPED":               "Checkpoint evaluation was skipped; no specific reason was retained.",
+	}
+	var skipped strings.Builder
+	var other []string
+	for _, code := range values[:min(len(values), 16)] {
+		if label, ok := skipLabels[code]; ok {
+			skipped.WriteString(label + "\n")
+		} else {
+			other = append(other, code)
+		}
+	}
+	if skipped.Len() > 0 {
+		b.WriteString("\nSkipped work\n" + skipped.String())
+	}
+	if len(other) > 0 {
+		fmt.Fprintf(b, "\nEvaluation details\n%s\n", codes(other))
+	}
+	if n := len(values) - 16; n > 0 {
+		fmt.Fprintf(b, "%d more stored codes; use --format json\n", n)
 	}
 }
 
@@ -326,6 +529,13 @@ func reason(code string) string {
 		"REQUIRED_PROVENANCE_MISSING":        "Required provenance missing",
 		"REQUIRED_ARTIFACT_SELECTOR_MISSING": "Required artifact selection missing",
 		"SUPPORTED_PROFILE_INCOMPLETE":       "Supported provenance profile incomplete",
+		"CHECKPOINT_FAILED":                  "Checkpoint evaluation failed",
+		"INVALID_CHECKPOINT_RESULT":          "Checkpoint evaluation result failed validation",
+		"UNRESOLVED_SCOPE":                   "Execution scope unresolved",
+		"AMBIGUOUS_SCOPE":                    "Execution scope ambiguous",
+		"TRUNCATED_RECORD":                   "Observation record truncated",
+		"SCOPE_METADATA_UNAVAILABLE":         "Execution scope metadata unavailable",
+		"OBSERVATION_INTERRUPTED":            "Observation interrupted",
 	}
 	if label, ok := labels[code]; ok {
 		return label + " (" + code + ")"
