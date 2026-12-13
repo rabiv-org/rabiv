@@ -49,6 +49,12 @@ func Watch(ctx context.Context, w *presentation.Watcher, out, diagnostics io.Wri
 		_, err = io.WriteString(diagnostics, "Viewer detached; monitoring was not stopped by this viewer.\n")
 		return err
 	}
+	if final.update.Summary != nil {
+		writer := &colorprofile.Writer{Forward: tracked, Profile: profile}
+		if _, err := io.Copy(writer, strings.NewReader(final.renderer.finalSummary(final.update.Summary.Value))); err != nil {
+			return err
+		}
+	}
 	if errors.Is(final.update.Err, presentation.ErrNoSession) {
 		return errors.Join(presentation.ErrReported, final.update.Err)
 	}
@@ -244,7 +250,7 @@ func (m watchModel) View() tea.View {
 		return tea.NewView("")
 	}
 	if m.update.Summary != nil {
-		return tea.NewView(m.renderer.Summary(m.update.Summary.Value))
+		return tea.NewView("")
 	}
 	if m.update.Snapshot != nil && m.update.State == "live" {
 		view := m.renderer.live(*m.update.Snapshot, max(0, m.deadline.Sub(m.now)), m.spinner.View(), m.update.Notice)

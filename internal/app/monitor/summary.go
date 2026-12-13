@@ -35,7 +35,7 @@ func validateSummary(s Summary) error {
 }
 
 func validateSummaryHeader(s Summary) error {
-	if s.Version != "session-report/v1" || !summaryID(s.SessionID) || s.ConfigDigest.Validate() != nil || s.PolicyDigest.Validate() != nil || build.ValidateTime(s.StartedAt) != nil || build.ValidateTime(s.FinishedAt) != nil || s.FinishedAt.Before(s.StartedAt) || len(s.Jobs) > 1024 || len(s.Excluded) > 128 || !summaryCodes(s.Codes, 128) || s.CaptureRef != nil && s.CaptureRef.Validate() != nil {
+	if s.Version != "session-report/v1" || !summaryID(s.SessionID) || s.ConfigDigest.Validate() != nil || s.PolicyDigest.Validate() != nil || build.ValidateTime(s.StartedAt) != nil || build.ValidateTime(s.FinishedAt) != nil || len(s.Jobs) > 1024 || len(s.Excluded) > 128 || !summaryCodes(s.Codes, 128) || s.CaptureRef != nil && s.CaptureRef.Validate() != nil {
 		return ErrRequest
 	}
 	return nil

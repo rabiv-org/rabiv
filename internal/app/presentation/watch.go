@@ -57,10 +57,7 @@ type Watcher struct {
 }
 
 func (w *Watcher) Step(ctx context.Context) Update {
-	now := time.Now()
-	if w.Now != nil {
-		now = w.Now()
-	}
+	now := w.now()
 	if w.started.IsZero() {
 		w.started = now
 	}
@@ -75,6 +72,7 @@ func (w *Watcher) Step(ctx context.Context) Update {
 		return update
 	}
 	frame, readErr := w.readFrame(ctx, unit)
+	now = w.now()
 	if readErr != nil {
 		if w.identity.SessionID == "" && (errors.Is(readErr, ErrMissing) || errors.Is(readErr, errSnapshotPending)) {
 			return w.starting(now)
@@ -97,6 +95,13 @@ func (w *Watcher) Step(ctx context.Context) Update {
 		u.Notice = "System clock changed; countdown remains an estimate"
 	}
 	return u
+}
+
+func (w *Watcher) now() time.Time {
+	if w.Now != nil {
+		return w.Now()
+	}
+	return time.Now()
 }
 
 func (w *Watcher) serviceGate(ctx context.Context, unit ServiceState, now time.Time) (Update, bool) {

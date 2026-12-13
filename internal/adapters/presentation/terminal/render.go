@@ -114,21 +114,35 @@ func (r Renderer) rowLimit() int {
 }
 
 func (r Renderer) Summary(s monitor.Summary) string {
+	return r.summary(s, r.rowLimit())
+}
+
+// A final watch handoff scrolls normally after terminal restoration. Its job
+// rows are bounded by DecodeSummary, not the live viewport or report preview.
+func (r Renderer) finalSummary(s monitor.Summary) string {
+	return r.summary(s, len(s.Jobs))
+}
+
+func (r Renderer) summary(s monitor.Summary, limit int) string {
 	var b strings.Builder
 	completion := r.paint("Incomplete", "warning")
 	if s.Complete() {
 		completion = r.paint("Completed", "complete")
 	}
 	b.WriteString(r.pair(r.bold("Session summary"), completion))
-	fmt.Fprintf(&b, "%s\n%s · %s elapsed\n\n", s.SessionID, s.StartedAt.UTC().Format("02 Jan 2006, 15:04 UTC"), s.FinishedAt.Sub(s.StartedAt).Round(time.Second))
+	elapsed := "Elapsed time unavailable"
+	if !s.FinishedAt.Before(s.StartedAt) {
+		elapsed = s.FinishedAt.Sub(s.StartedAt).Round(time.Second).String() + " elapsed"
+	}
+	fmt.Fprintf(&b, "%s\n%s · %s\n\n", s.SessionID, s.StartedAt.UTC().Format("02 Jan 2006, 15:04 UTC"), elapsed)
 	stats := presentation.Brief(s)
 	violations := fmt.Sprintf("%d %s", stats.Violations, plural(uint64(stats.Violations), "violation"))
 	if stats.Violations > 0 {
 		violations = r.paint(violations, "error")
 	}
 	b.WriteString(r.pair(fmt.Sprintf("%d of %d assessed", stats.Assessed, stats.Admitted), violations) + "\n")
-	r.summaryJobs(&b, s.Jobs)
-	if extra := len(s.Jobs) - r.rowLimit(); extra > 0 {
+	r.summaryJobs(&b, s.Jobs, limit)
+	if extra := len(s.Jobs) - limit; extra > 0 {
 		fmt.Fprintf(&b, "+ %d more %s; use --format json for the complete stored summary\n", extra, plural(uint64(extra), "job"))
 	}
 	if len(s.Jobs) == 0 {
@@ -165,8 +179,8 @@ func entryNoun(n int) string {
 	return "entries"
 }
 
-func (r Renderer) summaryJobs(b *strings.Builder, jobs []monitor.JobSummary) {
-	rows := jobs[:min(len(jobs), r.rowLimit())]
+func (r Renderer) summaryJobs(b *strings.Builder, jobs []monitor.JobSummary, limit int) {
+	rows := jobs[:min(len(jobs), limit)]
 	idWidth := len("JOB ID")
 	for _, row := range rows {
 		idWidth = max(idWidth, ansi.StringWidth(row.JobID))

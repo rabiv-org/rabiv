@@ -240,6 +240,10 @@ func Recovered(s monitor.Summary, identity Identity, expected *artifact.ObjectRe
 	a.Complete(s, artifact.ObjectReference{}, nil)
 	result := a.Freeze()
 	result.Identity, result.Origin = identity, "committed_summary"
+	if s.Provisional.Enabled {
+		enabled := true
+		result.Checkpoints.Enabled = &enabled
+	}
 	result.Terminal.OperationResult = nil
 	result.Terminal.SummaryBinding = "protected_storage"
 	if expected != nil {

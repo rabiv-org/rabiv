@@ -21,9 +21,12 @@ func SafeText(s string, limit int) (string, bool) {
 			i = skipEscape(s, i, end)
 			continue
 		}
+		if end < len(s) && !utf8.FullRuneInString(s[i:end]) {
+			return b.String(), true
+		}
 		r, n := utf8.DecodeRuneInString(s[i:end])
 		i += n
-		if r == 0x061c || r >= 0x200e && r <= 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069 {
+		if isBidiControl(r) {
 			continue
 		}
 		if unicode.IsControl(r) || r == '\u2028' || r == '\u2029' {
@@ -35,6 +38,10 @@ func SafeText(s string, limit int) (string, bool) {
 		b.WriteRune(r)
 	}
 	return b.String(), i < len(s)
+}
+
+func isBidiControl(r rune) bool {
+	return r == 0x061c || r >= 0x200e && r <= 0x200f || r >= 0x202a && r <= 0x202e || r >= 0x2066 && r <= 0x2069
 }
 
 func skipEscape(s string, i, end int) int {

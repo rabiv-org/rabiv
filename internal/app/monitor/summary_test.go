@@ -53,3 +53,29 @@ func TestSummaryDecoderAndExistingCompletionSemantics(t *testing.T) {
 		t.Fatal("invalid partial-reference semantics", err)
 	}
 }
+
+func TestCR02SummaryClockReversalOnlyRelaxesOrdering(t *testing.T) {
+	at := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
+	s := Summary{Version: "session-report/v1", SessionID: "session", ConfigDigest: acquire.Hash(nil), PolicyDigest: acquire.Hash(nil), StartedAt: at, FinishedAt: at.Add(-time.Minute)}
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	decoded, err := DecodeSummary(raw)
+	if err != nil || !decoded.FinishedAt.Equal(s.FinishedAt) || !decoded.StartedAt.Equal(s.StartedAt) {
+		t.Error("read boundary rejects valid clock reversal", err)
+	}
+	for _, invalid := range []string{
+		strings.Replace(string(raw), `"started_at":"2026-01-01T00:00:00Z"`, `"started_at":"0001-01-01T00:00:00Z"`, 1),
+		strings.Replace(string(raw), `"finished_at":"2025-12-31T23:59:00Z"`, `"finished_at":"0001-01-01T00:00:00Z"`, 1),
+		strings.Replace(string(raw), `"session_id":"session"`, `"session_id":".."`, 1),
+		strings.Replace(string(raw), `"version":`, `"extra":true,"version":`, 1),
+	} {
+		if invalid == string(raw) {
+			t.Fatal("invalid timestamp/header fixture mutation missed its target")
+		}
+		if _, err := DecodeSummary([]byte(invalid)); err == nil {
+			t.Error("ordering exception weakened individual timestamp/identity/schema checks")
+		}
+	}
+}
