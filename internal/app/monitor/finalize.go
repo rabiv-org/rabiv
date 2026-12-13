@@ -13,6 +13,7 @@ func (e Engine) finalize(parent context.Context, s *sessionState) time.Time {
 	ctx, cancel := context.WithDeadline(context.WithoutCancel(parent), deadline)
 	defer cancel()
 	preparation, stopPreparation := context.WithDeadline(ctx, start.Add(grace/3))
+	e.phase(s, "DRAINING")
 	clean := e.drainActivities(preparation, s, start.Add(grace/3))
 	if clean && !s.summary.Interrupted {
 		e.postCaptureDiscovery(preparation, s, grace/12)
@@ -29,9 +30,11 @@ func (e Engine) finalize(parent context.Context, s *sessionState) time.Time {
 	// Absolute phase ends include terminal-ACK/cleanup time. A slow acquisition
 	// cannot borrow the independently reserved runtime or assessment capacity.
 	fetch, stopFetch := context.WithDeadline(ctx, start.Add(grace/3))
+	e.phase(s, "ACQUIRING")
 	e.parallel(fetch, len(s.order), func(ctx context.Context, i int) { e.fetchJob(ctx, s, i) })
 	stopFetch()
 	runtime, stopRuntime := context.WithDeadline(ctx, start.Add(grace/2))
+	e.phase(s, "PROCESSING_RUNTIME")
 	r, err := e.Control.Execute(runtime, Request{Operation: ProcessCapture, Session: s.summary.SessionID}, nil)
 	stopRuntime()
 	if err != nil || r.State != "COMPLETED" {
@@ -40,12 +43,15 @@ func (e Engine) finalize(parent context.Context, s *sessionState) time.Time {
 	// Static scanning cannot consume the deadline before independent runtime
 	// processing. Both domains still feed the same final core assessment.
 	static, stopStatic := context.WithDeadline(ctx, start.Add(grace*3/4))
+	e.phase(s, "PROCESSING_STATIC")
 	e.parallel(static, len(s.order), func(ctx context.Context, i int) { e.processJob(ctx, s, i) })
 	stopStatic()
 	report, cancelReports := context.WithDeadline(ctx, start.Add(grace*9/10))
+	e.phase(s, "ASSESSING")
 	e.parallel(report, len(s.order), func(ctx context.Context, i int) { e.assessJob(ctx, s, i) })
 	cancelReports()
 	for _, row := range s.summary.Jobs {
+		e.observe(Observation{SessionID: s.summary.SessionID, Job: &ObservedJob{ID: row.JobID, Binding: row.Binding, State: row.State, Status: string(row.Status), Report: row.Report}})
 		if row.State == "ASSESSED" {
 			e.emit(Event{Kind: "JOB_FINAL", SessionID: s.summary.SessionID, JobID: row.JobID, Status: row.Status, Reference: row.Report})
 			for _, reconciliation := range row.Reconciliations {

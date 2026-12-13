@@ -62,7 +62,8 @@ that those operations or OS security assertions passed.
 
 | Binary | Current responsibility |
 | --- | --- |
-| `rabiv` | Public auth/policy/finite-monitor CLI; restricted socket-activated helper in private mode |
+| `rabiv` | Public auth/policy/monitor/watch/report CLI; restricted socket-activated helper in private mode |
+| `rabiv-ui` | Internal, nonprivileged presentation executable; invoked through `rabiv`, not a service |
 | `rabiv-collector` | Separate owner-controlled capture and unprivileged evidence processing |
 | `rabiv-ingestor` | Separate Fetch, isolated Worker and Finalizer invocations |
 | `rabiv-verifier` | Observe-only assessments; separate diagnostic `INDETERMINATE` handoff remains |
@@ -73,6 +74,29 @@ Build a binary by package, for example:
 An ACK pins committed bytes; it does not prove successful acquisition or authorize
 release. Partial Fetch delivery and interrupted capture may emit useful references
 while exiting nonzero. Consumers must inspect the referenced state and uncertainty.
+
+With an administrator-provisioned deployment, use the configured **Operator**
+identity to view a systemd-managed session and committed reports:
+
+```text
+rabiv watch
+rabiv report list --limit 20
+rabiv report show --session SESSION_ID
+rabiv report show --session SESSION_ID --job JOB_ID --format json
+```
+
+Styled output is the default. `--no-color` and `NO_COLOR` disable color;
+redirected output has no terminal controls. `watch --format json` emits NDJSON
+presentation revisions. JSON report output preserves the complete validated
+committed bytes. Viewer exit 0 means successful presentation (or deliberate
+detach), including a Violation, Error or incomplete report; it is not the
+monitor's operational exit status. Detaching never stops monitoring.
+
+The UI must be installed root-owned at `/usr/local/libexec/rabiv/rabiv-ui` from
+the matching source revision. It uses upstream Bubble Tea, Lip Gloss and Bubbles;
+Core binaries do not link these dependencies. The new presentation path needs
+separate target-VM verification; old Thin E2E evidence does not verify it.
+See [presentation setup and security limits](docs/secure-monitor.md#cli-presentation).
 
 - [Phase 3 operation, failure semantics and verification](docs/phase-3-integration.md)
 - [Bounded monitor setup, identity matrix and failure semantics](docs/secure-monitor.md)

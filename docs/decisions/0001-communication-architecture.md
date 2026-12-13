@@ -57,6 +57,22 @@ changing Store's exact ReaderUID requirement or granting raw-channel access.
 No socket request or assessment is release authority. Historical Phase 2 security
 evidence is not evidence for newly built helper/monitor binaries.
 
+### Approved CLI presentation amendment
+
+The existing public `rabiv` commands remain in Core; read-only watch/report work
+is delegated to an internal `/usr/local/libexec/rabiv/rabiv-ui` executable under
+the existing Operator identity. This keeps upstream terminal dependencies and
+their initialization out of privileged entrypoints without maintaining patches.
+It adds no control protocol, broker, principal or release authority. Shared Go
+module version selection still requires a separate Core-impact review.
+
+An optional Controller observer publishes bounded volatile `presentation/v1`
+state using atomic replacement under an administrator-provisioned `/run` path.
+Readers pin actual service invocation/boot/session identity; this transport is
+neither durable evidence nor a health/coverage attestation. Committed report
+browsing uses a separate read-only edge with unchanged Store identity checks.
+See [presentation boundaries](../secure-monitor.md#cli-presentation).
+
 ## Configuration and principals
 
 The adapter receives a canonical absolute common root, distinct nonroot Verifier

@@ -1,4 +1,4 @@
-.PHONY: help doctor tidy fmt fmt-check vet lint lint-tagged test test-race test-cover test-python shell-check vuln build check
+.PHONY: help doctor tidy fmt fmt-check vet lint lint-tagged test test-race test-cover test-python shell-check vuln build check core-deps-check
 
 GO ?= go
 GOLANGCI_LINT ?= golangci-lint
@@ -72,4 +72,12 @@ vuln:
 build:
 	$(GO) build ./...
 
-check: fmt-check vet lint lint-tagged shell-check test build
+# UI dependencies may share module selection, but never Core initialization.
+core-deps-check:
+	@deps="$$($(GO) list -tags=rabiv_integration,rabiv_vmtest -deps -test ./cmd/rabiv ./cmd/rabiv-collector ./cmd/rabiv-ingestor ./cmd/rabiv-verifier ./cmd/rabiv-publisher ./test/thin ./test/phase3)" || exit $$?; \
+	case "$$deps" in \
+	  *charm.land/*|*github.com/charmbracelet/*|*internal/adapters/presentation/terminal*) \
+	    echo "UI dependency linked into Core or privileged tests" >&2; exit 1 ;; \
+	esac
+
+check: fmt-check vet lint lint-tagged shell-check core-deps-check test build

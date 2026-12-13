@@ -100,6 +100,111 @@ The Controller is the assessment Store's exact ReaderUID. Operator can read
 committed report files with POSIX tools, but cannot use that Store API under a
 different UID. No raw Store validation is weakened to add report access.
 
+## CLI presentation
+
+The public `rabiv watch` and `rabiv report list|show` commands delegate only their
+read-only presentation work to `/usr/local/libexec/rabiv/rabiv-ui`. Install the
+matching Core/UI binaries manually after administrator review; no installer,
+new principal, service, control operation or credential provider is added.
+
+The public dispatcher checks the configured Operator's actual UID/primary GID,
+exact supplementary report group, and empty active capability sets. It sets and
+verifies NoNewPrivileges before exec. A nonempty capability bounding set on an
+ordinary Operator login is permitted; the stricter acquisition role checks are
+unchanged. The UI receives an allowlisted terminal environment and stdio only.
+`close_range(CLOSE_RANGE_CLOEXEC)` prevents inheriting unrelated descriptors;
+Linux 5.11 or newer is required for this viewer edge (Ubuntu 24.04 is the target).
+Cancellation forwards only to the UI, with a two-second termination fallback.
+
+This guarantees that Charm initialization is absent from the Core and runs
+without privilege on the supported public presentation path. It is not an OS
+sandbox: existing DAC and the Operator identity deny writes to reports/snapshots,
+control access and private raw/credential channels. Do not grant the Operator
+additional groups, capabilities or service-control authorization. Directly
+invoking the internal UI as root is unsupported; a self-check after Go package
+initialization cannot protect against that administrator action.
+
+The report browser reads trusted deployment/channel metadata and committed
+objects only. It never opens staging, raw evidence or credentials. Summary reads
+are at most 2 MiB; job details use the exact selected summary reference, digest
+and available bindings. Without an independently pinned summary ref, historical
+reads rely on protected storage, not independent digest authentication. An
+INCOMPLETE row is not promoted to a final assessment even if it has a reference.
+History examines at most 4096 entries/64 MiB with a cooperative five-second
+deadline and retains at most 100 results. Partial/unavailable history is explicit;
+unexamined entries are not claimed to be older than the displayed results.
+
+### Volatile live state
+
+Review collisions and identity resolution before applying
+`deploy/tmpfiles.d/rabiv-presentation.conf` using the existing administrator
+provisioning procedure. The supported layout is:
+
+```text
+/run/rabiv-presentation       root:root          0755
+/run/rabiv-presentation/live  Controller:Report  0750
+status.json                  Controller:Report  0440
+```
+
+Only the Controller's exact optional writable path is added to its existing
+unit. Missing/bad presentation storage disables publication without changing
+verification results. Ancestors, mounts and ACLs remain administrator-controlled;
+additional/default ACL grants are outside the supported profile. `/run` state
+is lost on reboot; committed reports remain in the existing persistent store.
+
+Publication requires the admitted session plus actual boot, service InvocationID,
+MainPID and cgroup membership. A foreground monitor cannot publish merely by
+setting an environment variable. The observer retains bounded display state;
+one worker coalesces updates, publishes at most once a second, and supplies a
+two-second freshness heartbeat. No viewer ACK, disk I/O under observer locks or
+error propagation from the publisher into verification is introduced.
+
+The encoded snapshot ceiling is 1 MiB. Display rows have a 768 KiB aggregate
+budget, a conservative 512-byte fixed overhead plus full decimal ID and six
+encoded bytes per display-string byte. Other fields are bounded below 64 KiB.
+Identity is never shortened to fit; omitted rows and shortened display values
+are disclosed. At most five recent provisional alerts are retained for display;
+accepted counts/omissions come from the Core before coalescing. These are byte
+bounds, not peak RSS or latency guarantees.
+
+The writer uses a private exclusive temp, checks final group/mode, closes and
+atomically renames without claiming crash durability. Readers validate the opened
+inode. An old, initially single-link FD may become unlinked after replacement;
+extra hardlinks remain invalid. Up to four initial opens handle replacement
+before that check, then fail unavailable. At most 32 directory entries are
+examined for orphan recovery; only this writer's unpublished temp is cleaned.
+Foreign/interrupted files are retained for administrator review, not adopted.
+
+`watch` pins one invocation/session, polling every second. Startup is bounded
+to 30 seconds, staleness to ten seconds since the last observed new revision,
+and recovery to 15 seconds. It does not follow the next invocation. Countdown
+is estimated from existing nominal timing, never capture coverage or a completion
+ACK. On terminal-snapshot loss, only that session's validated committed summary
+can complete the view. JSON recovery explicitly identifies `committed_summary`
+and leaves unavailable sequence/publication time/ACK fields empty.
+
+### Presentation verification boundary
+
+Portable tests cover parsing/rendering, exact-byte output, metadata/link checks,
+atomic-reader races, coalescing, cancellation, descriptor/environment inheritance
+and preservation of Core outcomes. Same-UID filesystem fixtures do not establish
+cross-UID isolation. `make core-deps-check` checks Core/privileged-test imports;
+shared module selection is reviewed separately because UI dependencies can affect
+versions without being linked into Core. The dispatcher keeps its goroutine on
+the same OS thread from NNP preparation through exec; its kernel-status check
+reads that thread, rather than assuming a process-wide NNP value.
+
+Before UX acceptance, separately authorize target checks for actual Operator DAC,
+NNP/capabilities/FD isolation, read-only systemd identity access and the exact
+optional writable-path namespace behavior, including absence/bad metadata.
+Reuse the existing deployment and accepted unchanged-path evidence. A bounded
+reviewed normal/violating live session should cover real attach, provisional
+alerts, committed final reports, multiple viewers/detach and target overhead.
+Do not treat compilation, local fixtures or earlier Thin E2E results as evidence
+that these new target checks passed.
+
+## Monitoring deployment
+
 Provision the four mutable base directories in the example deployment:
 root:root state/credentials 0700; sessions/reports 0755, under trusted root-owned
 ancestors. Ensure decision root exists without changing any existing decision

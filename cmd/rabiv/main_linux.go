@@ -15,9 +15,11 @@ import (
 	"syscall"
 
 	"github.com/rabiv-org/rabiv/internal/adapters/launcher"
+	live "github.com/rabiv-org/rabiv/internal/adapters/presentation/live"
 	reports "github.com/rabiv-org/rabiv/internal/adapters/storage/report"
 	"github.com/rabiv-org/rabiv/internal/app/acquire"
 	"github.com/rabiv-org/rabiv/internal/app/monitor"
+	"github.com/rabiv-org/rabiv/internal/app/presentation"
 	"github.com/rabiv-org/rabiv/internal/domain/policy"
 	"github.com/rabiv-org/rabiv/internal/platform/process"
 	"golang.org/x/sys/unix"
@@ -28,19 +30,27 @@ func main() {
 	err := run(ctx, os.Args[1:], os.Stdout)
 	cancel()
 	if err != nil {
-		_, _ = fmt.Fprintln(os.Stderr, err)
+		if !errors.Is(err, presentation.ErrReported) {
+			_, _ = fmt.Fprintln(os.Stderr, err)
+		}
 		os.Exit(1)
 	}
 }
 
-const usage = "Usage: rabiv auth configure|check|remove [--deployment /etc/rabiv/deployment.json]\n       rabiv policy validate --file POLICY.json\n       rabiv monitor [--config /etc/rabiv/config.json]\n"
+const usage = presentation.RootHelp
 
 func run(ctx context.Context, args []string, out io.Writer) error {
 	if len(args) == 0 || len(args) == 1 && (args[0] == "--help" || args[0] == "-h") {
 		_, err := io.WriteString(out, usage)
 		return err
 	}
+	if help := publicHelp(args); help != "" {
+		_, err := io.WriteString(out, help)
+		return err
+	}
 	switch args[0] {
+	case "watch", "report":
+		return runPresentation(ctx, args, out)
 	case "policy":
 		return validatePolicy(args[1:], out)
 	case "monitor":
@@ -115,6 +125,10 @@ func runMonitor(ctx context.Context, args []string, out io.Writer) error {
 	defer func() { _ = store.Close() }()
 	encoder := json.NewEncoder(out)
 	engine := monitor.Engine{Config: c, ConfigDigest: acquire.Hash(raw), PolicyDigest: p.Reference().Digest, Control: client, Reports: store}
+	projection := presentation.NewAccumulator(c.Limits.Defaults().MaxJobs)
+	publisher := live.StartPublisher(projection, live.Config{UID: d.Principals.Controller.UID, GID: d.Principals.Controller.GID, ReportGID: d.Groups.Report}, func(code string) { _, _ = fmt.Fprintln(os.Stderr, code) })
+	defer publisher.Close()
+	engine.Observe = projection.Observe
 	var outputErr error
 	engine.Notify = func(e monitor.Event) {
 		if outputErr == nil {
@@ -128,7 +142,9 @@ func runMonitor(ctx context.Context, args []string, out io.Writer) error {
 			Reference any    `json:"summary_ref"`
 		}{s.SessionID, ref}))
 	}
-	return errors.Join(err, outputErr)
+	result := errors.Join(err, outputErr)
+	projection.Complete(s, ref, result)
+	return result
 }
 
 func runLauncher(ctx context.Context, args []string) error {
